@@ -110,7 +110,6 @@ import dubStt from './stages/dubStt.js'
 import dubMerge from './stages/dubMerge.js'
 import { validateForRender, dedupeTranscriptSegments, sanitizeTranscriptOverlaps } from './stages/dubMerge.js'
 import dubTranslate from './stages/dubTranslate.js'
-import dubMask from './stages/dubMask.js'
 import dubTtsAlign from './stages/dubTtsAlign.js'
 import dubRender from './stages/dubRender.js'
 
@@ -338,7 +337,6 @@ export const STAGES = {
     'dub.stt',
     'dub.merge',
     'dub.translate',
-    'dub.mask',
     'dub.ttsAlign',
     'dub.render',
   ],
@@ -374,7 +372,6 @@ export function stagesForProject(projectOrMode) {
     'dub.stt',
     'dub.merge',
     'dub.translate',
-    'dub.mask',
   ]
   if (shouldDub) {
     stages.push('dub.ttsAlign')
@@ -390,7 +387,6 @@ export function groupedStagesForProject(project) {
     ['dub.ingest'],
     ['dub.stt', 'dub.merge'],
     ['dub.translate'],
-    ['dub.mask'],
   ]
   if (order.includes('dub.ttsAlign')) {
     groups.push(['dub.ttsAlign'])
@@ -422,7 +418,6 @@ const STAGE_IMPL = {
 
   'dub.merge': dubMerge,
   'dub.translate': dubTranslate,
-  'dub.mask': dubMask,
   'dub.ttsAlign': dubTtsAlign,
   'dub.render': dubRender,
   'script.ingest': scriptIngest,
@@ -457,7 +452,6 @@ const STAGE_PROVIDER = {
 
   'dub.merge': 'core',
   'dub.translate': 'llm',
-  'dub.mask': 'vision',
   'dub.ttsAlign': 'tts',
   'dub.render': 'ffmpeg',
   'script.ingest': 'core',
@@ -487,7 +481,6 @@ const RESETS = {
 
   'dub.merge': [], // dub.merge chỉ kiểm tra DB, không tạo artifacts
   'dub.translate': ['audios', 'subtitles', 'outputs'],
-  'dub.mask': [],
   'dub.ttsAlign': ['outputs'],
   'dub.render': ['outputs'],
   // SCRIPT_TO_VIDEO: ingest/analyze rebuild the whole script-derived graph.
@@ -783,7 +776,6 @@ export const RETRY_POLICY = {
   'dub.render': { maxRetries: 2, backoffMs: [30_000, 120_000] },           // 30s, 120s
   'dub.stt': { maxRetries: 3, backoffMs: [10_000, 30_000, 60_000] },
   'dub.translate': { maxRetries: 3, backoffMs: [5_000, 15_000, 30_000] },
-  'dub.mask': { maxRetries: 2, backoffMs: [15_000, 60_000] },
 }
 
 const STAGE_TIMEOUTS = {
@@ -794,7 +786,6 @@ const STAGE_TIMEOUTS = {
   'script.analyze': 20 * 60 * 1000,
   'summary.align': 15 * 60 * 1000,
   'dub.ttsAlign': 15 * 60 * 1000,
-  'dub.mask': 10 * 60 * 1000,
 }
 const DEFAULT_STAGE_TIMEOUT = 15 * 60 * 1000
 

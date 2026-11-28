@@ -11,7 +11,7 @@ Backend là ứng dụng Node.js (>=18 ESM) Express, tổ chức theo nguyên t�
 
 ```
 backend/
-├── scripts/                  # check-redis.mjs, run-tests.mjs, dev.mjs, zerotts_service.py
+├── scripts/                  # check-redis.mjs, run-tests.mjs, dev.mjs
 ├── src/
 │   ├── config.js             # Quản lý biến môi trường tập trung, CORS origin allowlist
 │   ├── db.js                 # pg.Pool wrapper, connection health
@@ -29,7 +29,7 @@ backend/
 │   │   ├── image/            # slideImage.js
 │   │   ├── llm/              # gemini.js, openai.js, mockLlm.js
 │   │   ├── translate/        # googleTranslate.js
-│   │   ├── tts/              # edgeTts.js, elevenlabs.js, googleTts.js, openaiTts.js, zeroTts.js, mockTts.js
+│   │   ├── tts/              # edgeTts.js, googleCloudTts.js, googleTts.js, voiceStudio.js, mockTts.js
 │   │   └── vision/           # geminiVision.js, mockVision.js
 │   ├── queue/                # BullMQ queues & workers (projectQueue, notifyQueue, cleanupQueue, drainQueue)
 │   ├── routes/v1/            # Các route API REST v1 (projects, uploads, outputs, composerAssets...)
@@ -114,7 +114,6 @@ summary.transcribe ➔ summary.sceneDetect ➔ summary.analyze ➔ summary.scrip
 | `projectAdmission.js` | Quản lý quyền sở hữu phiên chạy (`run_token`), lease timeout, kiểm tra giới hạn concurrency (`MAX_CONCURRENT_PROJECTS_PER_USER`) |
 | `transcriptMutationService.js` | Cập nhật câu dịch/thời gian, tự động tăng `transcript_version` và đồng bộ cờ `outputStale` |
 | `quotaGuardService.js` | Kiểm tra giới hạn hạn mức API của các provider trước khi chạy stage, cảnh báo cạn quota |
-| `zeroTtsSupervisor.js` | Quản lý vòng đời sidecar Python ZeroTTS trong môi trường phát triển (`npm run dev`) |
 | `projectCleanup.js` | Quản lý tác vụ dọn dẹp ổ đĩa qua outbox durable tasks (`project_cleanup_tasks`) |
 | `youtubeOAuthService.js` & `youtubePublishService.js` | Xử lý xác thực PKCE OAuth với Google và tải video lên YouTube |
 | `emailService.js` | Gửi email thông báo hoàn thành dự án và mã xác thực OTP qua SMTP Nodemailer |

@@ -6,8 +6,10 @@ import PageHeader from '@/components/PageHeader';
 import ErrorState from '@/components/ErrorState';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { motion } from 'framer-motion';
-import { Save, Loader2, Sliders, Moon, Check, Youtube } from 'lucide-react';
+import { Save, Loader2, Sliders, Moon, Check, Youtube, Type } from 'lucide-react';
 import { useToast } from '@/components/ui/use-toast';
+import SubtitleStyleDialog from '@/components/SubtitleStyleDialog';
+import { normalizeSubtitleStyle } from '@/lib/subtitleStyle';
 
 const YOUTUBE_ERROR_MESSAGES = {
   oauth_denied: 'Bạn đã từ chối cấp quyền truy cập tài khoản YouTube.',
@@ -28,7 +30,9 @@ export default function Settings() {
   const [ytAccount, setYtAccount] = useState(null);
   const [ytLoading, setYtLoading] = useState(false);
   const [searchParams] = useSearchParams();
+  const [subtitleDialogOpen, setSubtitleDialogOpen] = useState(false);
   const { toast } = useToast();
+  const globalSubtitleStyle = normalizeSubtitleStyle(settings?.default_subtitle_style);
 
   const load = useCallback(async () => {
     try {
@@ -233,6 +237,64 @@ export default function Settings() {
             </div>
           </div>
         </motion.div>
+
+        {/* Default subtitle style for new TRANSLATE_DUB projects */}
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.1 }}
+          className="rounded-xl bg-card border border-border p-6 shadow-xs"
+        >
+          <div className="flex items-center gap-2.5 mb-5">
+            <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
+              <Type className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">Phụ đề mặc định</h3>
+              <p className="text-xs text-muted-foreground">Kiểu phụ đề áp dụng cho dự án Dịch & Lồng tiếng mới — không cần chỉnh từng dự án</p>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-lg bg-muted/40 border border-border/60">
+            <div className="space-y-1.5 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="text-muted-foreground">Font:</span>
+                <span className="font-medium text-foreground">{globalSubtitleStyle.fontFamily} · {globalSubtitleStyle.fontSize}px · {globalSubtitleStyle.bold ? 'Đậm' : 'Thường'}</span>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  Chữ
+                  <span className="inline-block h-4 w-4 rounded border border-border" style={{ backgroundColor: globalSubtitleStyle.fontColor }} />
+                  <span className="font-mono text-foreground">{globalSubtitleStyle.fontColor}</span>
+                </span>
+                <span className="flex items-center gap-1.5 text-muted-foreground">
+                  Nền
+                  <span className="inline-block h-4 w-4 rounded border border-border" style={{ backgroundColor: globalSubtitleStyle.backgroundColor }} />
+                  <span className="font-mono text-foreground">{globalSubtitleStyle.backgroundColor}</span>
+                </span>
+              </div>
+              <p className="text-[11px] text-muted-foreground">Dự án đã có kiểu riêng vẫn giữ nguyên; bạn có thể chỉnh riêng trong từng dự án.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSubtitleDialogOpen(true)}
+              className="shrink-0 px-3 py-2 rounded-lg border border-border text-xs font-semibold text-foreground hover:bg-muted transition-colors"
+            >
+              Chỉnh phụ đề
+            </button>
+          </div>
+        </motion.div>
+
+        <SubtitleStyleDialog
+          open={subtitleDialogOpen}
+          onOpenChange={setSubtitleDialogOpen}
+          initialStyle={settings?.default_subtitle_style}
+          onSave={async (style) => {
+            const updated = await settingsApi.update({ default_subtitle_style: style });
+            setSettings(updated);
+            setForm(updated);
+          }}
+        />
 
         {/* NOTE: auto_upload_youtube / notify_on_complete đã gỡ khỏi UI — backend
             lưu trữ nhưng chưa có consumer (YouTube upload trả 501, notify luôn bắn

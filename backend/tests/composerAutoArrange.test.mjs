@@ -233,7 +233,7 @@ await insert('users', {
   assert.equal(result.clips[0].out_sec, 10, 'Background clip covers 10s')
 }
 
-// 6. autoArrangeTimeline with 1 single image having OCR text overlay
+// 6. autoArrangeTimeline with 1 single image having OCR text → narration content
 {
   console.log('--- 6. autoArrangeTimeline with 1 image and OCR overlay ---')
   const projectId = 'proj-arrange-single'
@@ -257,11 +257,11 @@ await insert('users', {
 
   const result = await autoArrangeTimeline({ projectId, imageDurationSec: 6 })
   assert.equal(result.totalDuration, 6, 'Total duration is 6s for single image')
-  const textClips = result.clips.filter((c) => c.clip_type === 'text')
-  assert.equal(textClips.length, 1, 'Created 1 text overlay clip from OCR translation')
-  assert.equal(textClips[0].text_content, 'Siêu Giảm Giá Mùa Đông', 'Text overlay has correct content')
-  assert.equal(textClips[0].start_at_sec, 0, 'Text overlay starts at 0s')
-  assert.equal(textClips[0].out_sec, 6, 'Text overlay duration is 6s')
+  assert.equal(result.clips.filter((c) => c.clip_type === 'text').length, 0, 'No text overlay clip is generated anymore')
+  const imageClip = result.clips.find((c) => c.clip_type === 'image')
+  assert.equal(imageClip.text_content, 'Siêu Giảm Giá Mùa Đông', 'OCR text becomes the image narration content')
+  assert.equal(imageClip.start_at_sec, 0, 'Image starts at 0s')
+  assert.equal(imageClip.out_sec, 6, 'Image duration is 6s')
 }
 
 console.log('\nALL PASS: AI Media Composer Auto-Arrange & Timeline tests passed.')

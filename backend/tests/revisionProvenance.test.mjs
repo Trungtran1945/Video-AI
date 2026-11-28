@@ -515,7 +515,7 @@ try {
     `corrupt snapshot also throws in createOutput (got: ${corruptOutErr?.message})`)
 
   // 8d. Normal run starting at dub.ttsAlign is NOT provenance-relaxed
-  for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask']) {
+  for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate']) {
     await insert('generation_jobs', { id: uid(`prov-pre-${st}`), project_id: projectId, type: st, status: 'success' })
   }
   await run("UPDATE generation_jobs SET status = 'pending', result = NULL WHERE id = ?", [ttsJobId])
@@ -607,7 +607,7 @@ try {
   )
 
   // 9b. End-to-end runPipeline on dub.render with dub.ttsAlign lacking frozen snapshot (state=absent via completed job without snapshot)
-  for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask']) {
+  for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate']) {
     await insert('generation_jobs', { id: uid(`prov-abs-${st}`), project_id: projectId, type: st, status: 'success' })
   }
   await insert('generation_jobs', {

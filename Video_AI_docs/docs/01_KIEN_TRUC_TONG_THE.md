@@ -13,7 +13,7 @@
   - Backend: `backend/src/services/composerService.js` (quản lý 5 rãnh timeline, tải lên tài nguyên, OCR 2-tier cache, dịch thuật 2-tier cache, AI voiceover TTS, dàn dựng autoArrangeTimeline, lưu trữ an toàn saveTimeline), `backend/src/routes/v1/composerAssets.js` (8 REST endpoints).
   - Frontend: `frontend/src/components/composer/` (`MediaLibrary.jsx`, `ComposerPreview.jsx`, `ClipInspector.jsx`, `OcrTranslateModal.jsx`, `TtsModal.jsx`), tích hợp Multi-track Timeline 5 rãnh với dual-handle trim trong `ProjectDetail.jsx`.
 - **Hàng đợi & Worker (BullMQ + Redis 7)**: Điều phối `projectQueue`, `notifyQueue`, `cleanupQueue`, `drainQueue` với các workers `drainQueued`, `notifyWorker`, `cleanupWorker`, `youtubeUploadWorker`. Redis được thăm dò sẵn sàng tại `/health` và `npm run check:redis`, backend có cơ chế chạy degraded an toàn khi Redis chưa bật.
-- **Sidecar ZeroTTS**: Tự động kích hoạt sidecar Python (`scripts/zerotts_service.py`) trong môi trường phát triển (`npm run dev`), backend chuyển đổi WAV sang MP3 bằng FFmpeg.
+- **TTS**: Edge TTS là provider mặc định (keyless, miễn phí); Google Cloud TTS là failover khi cấu hình `GOOGLE_CLOUD_TTS_API_KEY`. Không còn sidecar Python TTS.
 - **Mặt cắt API & SSE**: API REST tiền tố `/api/v1/`, Upload resumable kiểu TUS chunk 8MB (giới hạn 2GB), SSE realtime tiến trình `/projects/:id/events` dùng vé ngắn hạn một lần (`sse-ticket`), tĩnh bảo mật tại `/storage/<key>`.
 - **Mask Editor & Subtitle**: `MaskEditor.jsx` Canvas trực tiếp tại `ProjectDetail` quản lý lifecycle `DRAFT`, `APPROVED`, `DISABLED`. Mask `APPROVED` là bất biến (immutable); render chỉ áp dụng mask `APPROVED`.
 - **Chạy lại & Tiếp tục**: `POST /projects/:id/regenerate` hỗ trợ tiếp tục tự động từ stage chưa hoàn thành (`firstRunnableStage`) hoặc chạy lại từ một stage chỉ định (`fromStage`).
@@ -39,7 +39,7 @@ AI-Shorts-Factory/
 │   ├── ai/                   # AIProvider (LLM) + Gemini/OpenAI/Anthropic/HuggingFace
 │   ├── providers/
 │   │   ├── asr/              # AsrProvider: Whisper / Faster-Whisper / OpenAI Whisper
-│   │   ├── tts/              # TtsProvider: ElevenLabs / Google / Azure / OpenAI / ZeroTTS
+│   │   ├── tts/              # TtsProvider: EdgeTts / GoogleCloudTts / GoogleTts / VoiceStudio
 │   │   ├── vision/           # VisionProvider: Gemini / CLIP (hiểu cảnh phim)
 │   │   └── video-gen/        # (mở rộng) Kling/Hailuo/PixVerse...
 │   ├── media/                # FFmpeg wrapper: transcode, scene-detect, concat, conform, grade
@@ -157,7 +157,7 @@ Mọi dịch vụ ngoài được trừu tượng hoá qua interface. Ví dụ `
 ```ts
 // packages/providers/tts/types.ts
 export interface TtsProvider {
-  readonly id: string;                 // 'elevenlabs' | 'google' | 'azure' | 'openai' | 'zerotts' | 'edge_tts'
+  readonly id: string;                 // 'edge_tts' | 'google_cloud_tts' | 'google_tts' | 'azure_speech' | 'voicestudio'
   synthesize(input: TtsInput): Promise<TtsResult>;
 }
 

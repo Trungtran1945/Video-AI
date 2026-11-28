@@ -13,6 +13,7 @@ import composerService from '../../services/composerService.js'
 import { detectFileSignature, isDangerousSignature, isUnsafeSvgContent, FILE_SIZE_LIMITS } from '../../lib/fileValidation.js'
 import { uploadRateLimiter } from '../../middleware/rateLimiter.js'
 import { checkDiskSpace } from '../../lib/diskGuard.js'
+import { isPathInside } from '../../lib/safePath.js'
 
 const router = Router()
 router.use(authMiddleware)
@@ -276,6 +277,43 @@ router.post('/:id/assets', uploadRateLimiter, requireProjectOwner, totalSizeLimi
     }
     console.error('Upload assets error:', err)
     sendError(res, err.statusCode || 500, err.code || 'INTERNAL_ERROR', err.message || 'Lỗi lưu trữ tệp')
+  }
+})
+
+// Chỉ chấp nhận storageKey do service resumable TUS tạo ra (uploads/<uuid>.<video-ext>).
+const RESUMABLE_ASSET_KEY_RE = /^uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(mp4|m4v|mov|mkv|webm)$/i
+
+// POST /api/v1/projects/:id/assets/from-upload
+// Đăng ký file đã upload qua TUS thành asset composer (không copy lại file ~3GB).
+router.post('/:id/assets/from-upload', requireProjectOwner, async (req, res) => {
+  try {
+    const storageKey = String(req.body?.storageKey || req.body?.storage_key || '').trim()
+    if (!RESUMABLE_ASSET_KEY_RE.test(storageKey)) {
+      return sendError(res, 400, ERR.VALIDATION, 'storageKey resumable không hợp lệ', { field: 'storageKey' })
+    }
+    const abs = resolveStorageKey(storageKey)
+    if (!abs || !isPathInside(config.storageDir, abs) || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+      return sendError(res, 404, 'UPLOAD_NOT_FOUND', 'Không tìm thấy tệp đã tải lên')
+    }
+    if (!checkMediaSignature(abs)) {
+      return sendError(res, 400, 'UNSUPPORTED_MEDIA_TYPE', 'Tệp đã tải không phải định dạng video hợp lệ')
+    }
+    const saved = await composerService.saveUploadedAsset({
+      projectId: req.project.id,
+      userId: req.user.id,
+      sourcePath: abs,
+      name: req.body?.name || path.basename(abs),
+      mimeType: req.body?.mimeType || null,
+      kind: req.body?.kind || 'video',
+      orderIndex: Number(req.body?.orderIndex) || 0,
+    })
+    res.status(201).json({ asset: formatAsset(saved) })
+  } catch (err) {
+    if (err?.code === 'DB_WRITE_QUEUE_FULL' || err?.code === 'DB_PERSISTENCE_BLOCKED') {
+      return sendError(res, 503, err.code, 'Database write queue is busy', { retryAfterMs: err.retryAfterMs })
+    }
+    console.error('Register uploaded asset error:', err)
+    sendError(res, err.statusCode || 500, err.code || 'INTERNAL_ERROR', err.message || 'Lỗi đăng ký tệp đã tải')
   }
 })
 

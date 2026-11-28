@@ -229,7 +229,7 @@ Báo cáo này đánh giá hiện trạng an toàn thông tin của nền tảng
 | **TASK 4** | Row-Level Security / Tenant Isolation | Cô lập tenant tầng service 100%, chuẩn bị kiến trúc RLS cho PostgreSQL. | `sec_engineer` | `sec_qa` |
 | **TASK 5** | Mã hoá Dữ liệu | Fix hàm `decrypt` fail-safe, đảm bảo mã hóa AES-256-GCM toàn bộ sensitive tokens. | `sec_engineer` | `sec_qa` |
 | **TASK 6** | Kiểm tra & Chuẩn hoá Input | Chuẩn hóa `email_canonical` (chống alias), validate độ dài mật khẩu và avatar. | `sec_engineer` | `sec_qa` |
-| **TASK 7** | Xác thực Server Nội bộ | Thêm `X-Internal-Token` / HMAC cho các dịch vụ nội bộ (ZeroTTS, VoiceStudio, worker). | `sec_engineer` | `sec_qa` |
+| **TASK 7** | Xác thực Server Nội bộ | Thêm `X-Internal-Token` / HMAC cho các dịch vụ nội bộ (VoiceStudio, worker). | `sec_engineer` | `sec_qa` |
 | **TASK 8** | Khoá quyền truy cập Record | IDOR prevention: trả về chuẩn `404 Not Found` trên mọi endpoints (che giấu existence). | `sec_engineer` | `sec_qa` |
 | **TASK 9** | Chặn Mass Assignment | Whitelist parameters nghiêm ngặt cho toàn bộ API body (User role, settings, project). | `sec_engineer` | `sec_qa` |
 | **TASK 10** | Bảo mật Cookie & CSRF | Cookie `SameSite=Strict; HttpOnly; Secure`, fix CSRF origin check, bỏ fallback body/header. | `sec_engineer` | `sec_qa` |

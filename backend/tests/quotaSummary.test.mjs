@@ -28,7 +28,7 @@ const user = { id: randomUUID(), email: 'qsummary@test.local', role: 'user', pas
 await insert('users', user)
 await insert('api_keys', { id: randomUUID(), user_id: user.id, provider: 'gemini', label: 'g', encrypted_key: 'enc1', is_active: 1 })
 await insert('api_keys', { id: randomUUID(), user_id: user.id, provider: 'openai', label: 'o', encrypted_key: 'enc2', is_active: 1 })
-await insert('api_keys', { id: randomUUID(), user_id: user.id, provider: 'elevenlabs', label: 'e', encrypted_key: 'enc3', is_active: 0 })
+await insert('api_keys', { id: randomUUID(), user_id: user.id, provider: 'google_cloud_tts', label: 'e', encrypted_key: 'enc3', is_active: 0 })
 
 const app = express()
 app.use(express.json())
@@ -39,25 +39,25 @@ const base = `http://127.0.0.1:${server.address().port}/api/v1/providers`
 const token = generateAccessToken(user)
 const get = (p) => fetch(`${base}${p}`, { headers: { authorization: `Bearer ${token}` } })
 
-// 1 request thay N request; chỉ active providers (elevenlabs inactive không bị probe).
+// 1 request thay N request; chỉ active providers (google_cloud_tts inactive không bị probe).
 {
   const res = await get('/quota-summary')
   assert(res.status === 200, `quota-summary → 200 (got ${res.status})`)
   const body = await res.json()
   const names = Object.keys(body.providers || {}).sort()
   assert(names.includes('gemini') && names.includes('openai'), `có gemini+openai (got ${names})`)
-  assert(!names.includes('elevenlabs'), 'provider không active key không bị query')
+  assert(!names.includes('google_cloud_tts'), 'provider không active key không bị query')
   const raw = JSON.stringify(body)
   assert(!/enc1|enc2|enc3|encrypted_key/i.test(raw), 'không expose keys/secrets')
   assert(typeof body.providers.gemini.usedToday === 'number', 'snapshot shape đầy đủ (usedToday)')
 }
 
-// ?providers= explicit (cho keyless providers như zerotts).
+// ?providers= explicit (cho keyless providers như edge_tts).
 {
-  const res = await get('/quota-summary?providers=elevenlabs,zerotts')
+  const res = await get('/quota-summary?providers=gemini,edge_tts')
   const body = await res.json()
   const names = Object.keys(body.providers || {})
-  assert(names.includes('elevenlabs') && names.includes('zerotts'), `explicit request được include (got ${names})`)
+  assert(names.includes('gemini') && names.includes('edge_tts'), `explicit request được include (got ${names})`)
 }
 
 // Endpoint cũ còn hoạt động (backward-compat).

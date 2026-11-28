@@ -132,6 +132,40 @@ export async function initSchema() {
   } else {
     console.log(`[DB] Cloudinary metadata schema is up-to-date (${cloudinaryMigrationVersion})`)
   }
+
+  // 5. Default subtitle style for new TRANSLATE_DUB projects (004_subtitle_style)
+  const subtitleStyleMigrationVersion = '004_subtitle_style'
+  const subtitleStyleCheck = await pool.query(
+    'SELECT version FROM schema_migrations WHERE version = $1',
+    [subtitleStyleMigrationVersion]
+  )
+  if (subtitleStyleCheck.rows.length === 0) {
+    const sqlPath = path.join(__dirname, 'migrations', '004_subtitle_style.sql')
+    if (fs.existsSync(sqlPath)) {
+      const ddl = fs.readFileSync(sqlPath, 'utf8')
+      const client = await pool.connect()
+      try {
+        await client.query('BEGIN')
+        await client.query(ddl)
+        await client.query(
+          'INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING',
+          [subtitleStyleMigrationVersion]
+        )
+        await client.query('COMMIT')
+        console.log(`[DB] Default subtitle style migration applied (${subtitleStyleMigrationVersion})`)
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {})
+        console.error('[DB] Default subtitle style migration failed:', err.message)
+        throw err
+      } finally {
+        client.release()
+      }
+    } else {
+      console.warn(`[DB] Subtitle style migration DDL not found at ${sqlPath}`)
+    }
+  } else {
+    console.log(`[DB] Default subtitle style schema is up-to-date (${subtitleStyleMigrationVersion})`)
+  }
 }
 
 export default { initSchema }

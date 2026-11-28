@@ -89,8 +89,8 @@ for (const invalid of [-1, 0, 1.5, 'NaN', 'Infinity', null]) {
   const response = await init({ filename: 'invalid.mp4', size: invalid, mime: 'video/mp4' })
   assert(response.status === 400, `invalid declared size is rejected: ${String(invalid)}`)
 }
-const tooLarge = await init({ filename: 'large.mp4', size: 2 * 1024 * 1024 * 1024 + 1, mime: 'video/mp4' })
-assert(tooLarge.status === 413, 'declared resumable size above 2GiB is rejected')
+const tooLarge = await init({ filename: 'large.mp4', size: 4 * 1024 * 1024 * 1024 + 1, mime: 'video/mp4' })
+assert(tooLarge.status === 413, 'declared resumable size above 4GiB is rejected')
 const missingFilename = await init({ size: 64, mime: 'video/mp4' })
 assert(missingFilename.status === 400, 'filename is required')
 const activeHtml = await init({ filename: 'attack.html', size: 64, mime: 'text/html' })

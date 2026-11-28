@@ -212,20 +212,39 @@ try {
   assert.ok(hasExportVideo, 'Toolbar has "Xuất Video" button')
   console.log('PASS: "Xuất Video" button present')
 
-  // Check 7 Timeline Layer Badges (BG, V, IMG, TXT, VOX, BGM, SFX)
-  for (const tag of ['BG', 'V', 'IMG', 'TXT', 'VOX', 'BGM', 'SFX']) {
+  // SFX và chữ overlay đã bị bỏ: chỉ còn 5 track (BG, V, IMG, VOX, BGM)
+  for (const tag of ['BG', 'V', 'IMG', 'VOX', 'BGM']) {
     const hasBadge = await page.locator(`span:has-text("${tag}")`).first().isVisible()
     assert.ok(hasBadge, `Timeline layer badge "${tag}" visible`)
   }
-  console.log('PASS: All 7 timeline track layer badges (BG, V, IMG, TXT, VOX, BGM, SFX) visible')
+  for (const tag of ['TXT', 'SFX']) {
+    const hasBadge = await page.locator(`span:has-text("${tag}")`).first().isVisible().catch(() => false)
+    assert.ok(!hasBadge, `Removed timeline layer badge "${tag}" is hidden`)
+  }
+  console.log('PASS: 5 timeline track layer badges (BG, V, IMG, VOX, BGM) visible; TXT/SFX removed')
 
-  // STEP 3: Verify Media Library 8 Tabs
-  console.log('\n--- Step 3: Verifying Media Library 8 Tabs ---')
-  for (const tabLabel of ['Tất cả', 'Nền', 'Video', 'Hình ảnh', 'Giọng đọc', 'Nhạc nền', 'Hiệu ứng (SFX)', 'Chữ overlay']) {
+  // STEP 3: Verify Media Library 6 Tabs (SFX & Chữ overlay removed)
+  console.log('\n--- Step 3: Verifying Media Library 6 Tabs ---')
+  for (const tabLabel of ['Tất cả', 'Nền', 'Video', 'Hình ảnh', 'Giọng đọc', 'Nhạc nền']) {
     const hasTab = await page.locator(`button:has-text("${tabLabel}")`).first().isVisible()
     assert.ok(hasTab, `Media Library tab "${tabLabel}" visible`)
   }
-  console.log('PASS: All 8 Media Library tabs rendered successfully')
+  for (const tabLabel of ['Hiệu ứng (SFX)', 'Chữ overlay']) {
+    const hasTab = await page.locator(`button:has-text("${tabLabel}")`).first().isVisible().catch(() => false)
+    assert.ok(!hasTab, `Removed Media Library tab "${tabLabel}" is hidden`)
+  }
+  console.log('PASS: 6 Media Library tabs rendered successfully (SFX & overlay removed)')
+
+  // STEP 3b: Mỗi ảnh có nút riêng mở dialog cài đặt (không chỉnh chung trong inspector)
+  console.log('\n--- Step 3b: Per-image settings dialog ---')
+  const assetSettingsButtons = page.locator('button[aria-label="Cài đặt riêng tài nguyên này"]')
+  assert.equal(await assetSettingsButtons.count(), 4, 'Each asset card has its own settings button')
+  await assetSettingsButtons.first().click()
+  await page.waitForSelector('text=Cài đặt ảnh: slide1.jpg', { timeout: 5000 })
+  const hasTimeFields = await page.locator('text=Từ giây (s):').first().isVisible()
+  assert.ok(hasTimeFields, 'Dialog exposes per-image start/end seconds')
+  await page.locator('button:has-text("Xong")').click()
+  console.log('PASS: Per-image settings dialog opens with its own controls')
 
   // STEP 4: Test Reset Timeline Dialog
   console.log('\n--- Step 4: Testing Reset Timeline Confirmation Dialog ---')

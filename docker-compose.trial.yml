@@ -68,7 +68,7 @@ services:
       - GOOGLE_TRANSLATE_SCRIPT_URL=${GOOGLE_TRANSLATE_SCRIPT_URL:-}
       - EDGE_TTS_VOICE=${EDGE_TTS_VOICE:-vi-VN-HoaiMyNeural}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
-      - ELEVENLABS_API_KEY=${ELEVENLABS_API_KEY:-}
+      - GOOGLE_CLOUD_TTS_API_KEY=${GOOGLE_CLOUD_TTS_API_KEY:-}
     volumes:
       - trial_storage_data:/app/storage
     depends_on:

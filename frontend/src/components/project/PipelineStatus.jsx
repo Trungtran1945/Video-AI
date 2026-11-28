@@ -19,7 +19,6 @@ const stageIcons = {
   'dub.stt': Mic,
   'dub.merge': Combine,
   'dub.translate': Languages,
-  'dub.mask': Scissors,
   'dub.ttsAlign': AudioLines,
   'dub.render': Video,
   'script.ingest': FileText,

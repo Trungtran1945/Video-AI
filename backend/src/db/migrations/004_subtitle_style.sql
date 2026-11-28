@@ -1,0 +1,1 @@
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS default_subtitle_style JSONB DEFAULT NULL;

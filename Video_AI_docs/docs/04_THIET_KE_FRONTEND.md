@@ -92,7 +92,7 @@ Wizard hỗ trợ chuyển đổi linh hoạt giữa **4 chế độ sản xuấ
 4. **Lồng tiếng AI**:
    - Tuỳ chọn bật/tắt lồng tiếng (`enableDubbing`).
    - Chọn chế độ âm thanh (`audioMode`): `DUB_MIX` (Lồng tiếng + nhạc nền gốc), `DUB_REPLACE` (Thay thế hoàn toàn), `ORIGINAL_ONLY` (Giữ tiếng gốc).
-   - Chọn giọng lồng tiếng AI (Edge-TTS, ElevenLabs, ZeroTTS...).
+   - Chọn giọng lồng tiếng AI (Edge TTS, Google Cloud TTS, VoiceStudio...).
 5. **Tạo video**: Xác nhận bản quyền bắt buộc và bấm "Bắt đầu tạo".
 
 ### 4.3. Mode `SCRIPT_TO_VIDEO` (Tạo video từ kịch bản) — 3 bước

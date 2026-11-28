@@ -54,10 +54,10 @@
 - **AI providers**:
   - LLM: Google Gemini (`gemini-2.5-flash`), OpenAI GPT, Mock.
   - ASR: OpenAI Whisper, Mock.
-  - TTS: Microsoft Edge-TTS, ElevenLabs, Google TTS, OpenAI TTS, ZeroTTS (Python sidecar), Mock.
+  - TTS: Edge TTS (mặc định), Google Cloud TTS (failover), Google TTS, VoiceStudio, Mock. ElevenLabs/OpenAI TTS và ZeroTTS đã bị gỡ.
   - Vision: Gemini Vision, Mock.
   - Translate: Google Translate (Apps Script/web), LLM-based.
-- **Sidecar**: ZeroTTS Python (ONNX) tự khởi động trong `npm run dev`.
+- **Sidecar**: không còn sidecar TTS; `npm run dev` chỉ khởi động API.
 
 ## 2.2 Frontend (`frontend/`)
 - **React 18 + Vite 6** (HMR nhanh, proxy `/api`, `/storage` → `:3001`).
@@ -72,7 +72,7 @@
 - **Drag & drop**: `@hello-pangea/dnd`.
 
 ## 2.3 Hạ tầng
-- Docker Compose: `redis`, `api` (3001), `web` (Nginx 80), `zerotts` (TTS inference).
+- Docker Compose: `redis`, `postgres`, `api` (3001), `web` (Nginx 80).
 - FFmpeg có sẵn trong container API.
 - Storage volume local/Docker `/app/storage`.
 
@@ -513,12 +513,12 @@ Video có hardsub (phụ đề gốc burned-in). Cần che vùng đó để burn
 
 ## 19.1. Local dev
 1. `docker compose up -d redis`
-2. `cd backend && npm install && npm run dev` (auto ZeroTTS)
+2. `cd backend && npm install && npm run dev` (API only)
 3. `cd frontend && npm install && npm run dev` → `:5173`
 
 ## 19.2. Docker prod
 - `cp .env.production.example .env` → sinh 3 secrets ≥32 chars → điền → `docker compose up -d --build`.
-- Services: redis (internal), api `:3001`, web `:80` (Nginx SPA + reverse proxy), zerotts (ONNX, volume cache model).
+- Services: redis (internal), postgres, api `:3001`, web `:80` (Nginx SPA + reverse proxy).
 - Topology same-origin: browser chỉ gọi `/`, nginx proxy `/api` → api. Cookie first-party.
 
 ## 19.3. Health checks

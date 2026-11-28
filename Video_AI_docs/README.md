@@ -34,7 +34,7 @@ Nguyên tắc thiết kế: **User cấu hình đầu vào → AI thực thi pip
 | [`docs/05_THIET_KE_PIPELINE_CHI_TIET.md`](docs/05_THIET_KE_PIPELINE_CHI_TIET.md) | Chi tiết thuật toán từng stage của các pipeline: Composer (ingest, prepare, render), Dubbing, Summary, Script-to-Video |
 | [`docs/06_API.md`](docs/06_API.md) | REST API v1, Resumable Upload (2GB), SSE progress, 8 API endpoints của Composer (/assets, /timeline, /auto-arrange) |
 | [`docs/07_MODULE_FFMPEG.md`](docs/07_MODULE_FFMPEG.md) | Module media/ffmpeg: transcode, multi-layer visual composition, dynamic sidechain ducking (-12dB), aloop, ASS burn-in |
-| [`docs/08_TRIEN_KHAI_VA_VAN_HANH.md`](docs/08_TRIEN_KHAI_VA_VAN_HANH.md) | Triển khai Docker, docker-compose, volume storage projects/:id/assets, ZeroTTS sidecar, bảo mật |
+| [`docs/08_TRIEN_KHAI_VA_VAN_HANH.md`](docs/08_TRIEN_KHAI_VA_VAN_HANH.md) | Triển khai Docker, docker-compose, volume storage projects/:id/assets, bảo mật |
 | [`docs/09_DONG_GOP.md`](docs/09_DONG_GOP.md) | Quy trình đóng góp, kiểm thử hồi quy 176 test files (`npm test`), Playwright UI test, lint, typecheck |
 | [`docs/10_TASKS.md`](docs/10_TASKS.md) | Lộ trình và trạng thái các tính năng đã hoàn thiện ([DONE]), bao gồm Giai đoạn 5 (AI Media Composer) |
 | [`docs/11_RATE_LIMIT_VA_FREE_TIER.md`](docs/11_RATE_LIMIT_VA_FREE_TIER.md) | Chiến lược Rate Limiting, 2-tier cache cho OCR & Dịch thuật của Media Composer, chạy ổn định với API Free Tier |
@@ -47,7 +47,7 @@ Nguyên tắc thiết kế: **User cấu hình đầu vào → AI thực thi pip
 - **Backend:** Node.js >=18 (ESM), Express 4, PostgreSQL 16+ (`pg.Pool`), BullMQ 5 + Redis 7, JWT auth (access token + HttpOnly refresh cookie), SSE event bus.
 - **Frontend:** React 18, Vite 6, TailwindCSS, Radix UI / shadcn/ui, TanStack Query v5, Framer Motion, Lucide icons, Zustand (quản lý timeline state).
 - **Media Engine:** FFmpeg & FFprobe (quản lý qua `backend/src/media/ffmpeg.js` và `mediaService.js`, hỗ trợ multi-layer visual composition và dynamic sidechain ducking).
-- **TTS Engine:** Hỗ trợ đa nhà cung cấp: Microsoft Edge-TTS, Google TTS, ElevenLabs, OpenAI TTS và ZeroTTS (Python local sidecar chạy qua `npm run dev`).
+- **TTS Engine:** Edge TTS (mặc định, miễn phí, keyless) và Google Cloud TTS (failover khi có API key, free tier 4 triệu ký tự/tháng). ElevenLabs, OpenAI TTS và ZeroTTS đã bị gỡ khỏi luồng TTS.
 - **AI/Provider Pattern:** Quản lý tập trung qua `backend/src/providers/registry.js` và `callProvider.js` cho ASR (Whisper), LLM (Gemini, OpenAI), Vision (Gemini Vision), Translate (Google Translate, LLM direct), Image (SlideImage), OCR (Tesseract / Gemini OCR).
 
 ---

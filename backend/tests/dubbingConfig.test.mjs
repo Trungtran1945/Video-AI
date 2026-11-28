@@ -71,9 +71,9 @@ async function patch(id, body) {
 // T-D01: đổi model TTS
 const p1 = 'proj-d01'
 await makeProject(p1, { enableDubbing: true, voiceProvider: 'edge_tts', voiceId: null, voiceName: null, audioMode: 'DUB_MIX' })
-const r1 = await patch(p1, { enableDubbing: true, voiceProvider: 'elevenlabs' })
+const r1 = await patch(p1, { enableDubbing: true, voiceProvider: 'google_cloud_tts' })
 assert(r1.status === 200, 'T-D01 status 200')
-assert(r1.body?.params?.voiceProvider === 'elevenlabs', 'T-D01 voiceProvider updated')
+assert(r1.body?.params?.voiceProvider === 'google_cloud_tts', 'T-D01 voiceProvider updated')
 const seg1 = await queryOne('SELECT tts_audio_id, tts_clip_key FROM transcript_segments WHERE project_id = ?', [p1])
 assert(seg1?.tts_audio_id == null && seg1?.tts_clip_key == null, 'T-D01 tts unlinked')
 const proj1 = await queryOne('SELECT transcript_version FROM projects WHERE id = ?', [p1])
@@ -169,7 +169,7 @@ const r12b = await patch(p11, { enableDubbing: false, audioMode: 'DUB_REPLACE' }
 assert(r12b.status === 200 && r12b.body?.params?.audioMode === 'ORIGINAL_ONLY', 'T-D12b audioMode coerced to ORIGINAL_ONLY when enableDubbing: false')
 
 // T-D13: Chấp nhận tất cả valid providers
-for (const prov of ['voicestudio', 'edge_tts', 'elevenlabs', 'azure_speech', 'openai_tts']) {
+for (const prov of ['voicestudio', 'edge_tts', 'google_cloud_tts', 'google_tts', 'azure_speech']) {
   const rp = await patch(p1, { enableDubbing: true, voiceProvider: prov })
   assert(rp.status === 200, `T-D13 provider ${prov} accepted`)
 }

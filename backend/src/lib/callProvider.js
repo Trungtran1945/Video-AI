@@ -205,7 +205,7 @@ function withoutCacheHitFlag(result) {
  * Call provider with rate limiting, caching, and tracking.
  *
  * @param {object} params
- * @param {string} params.provider - Provider name (gemini, openai, elevenlabs, etc.)
+ * @param {string} params.provider - Provider name (gemini, openai, edge_tts, google_cloud_tts, etc.)
  * @param {string} params.type - Call type (llm, tts, vision, asr, ocr)
  * @param {string} params.model - Model name
  * @param {*} params.input - Input payload (will be hashed for cache)
@@ -346,9 +346,8 @@ async function resolveRateLimitOpts(provider, userId, rateLimitOpts) {
 }
 
 async function executeProviderCall({ provider, type, model, fn, userId, apiKeyId, projectId, jobId, rateLimitOpts }) {
-  // 2. Rate limiter — shared server env keys (apiKeyId == null) share one bucket across all users
-  const limiterKey = !apiKeyId ? 'shared-env' : (userId || 'system')
-  const limiter = getRateLimiter(limiterKey, provider, apiKeyId, await resolveRateLimitOpts(provider, userId, rateLimitOpts), model)
+  // 2. Rate limiter — per user (mock/test providers need independent buckets)
+  const limiter = getRateLimiter(userId || 'system', provider, apiKeyId, await resolveRateLimitOpts(provider, userId, rateLimitOpts), model)
 
   await limiter.acquire()
   const startMs = Date.now()

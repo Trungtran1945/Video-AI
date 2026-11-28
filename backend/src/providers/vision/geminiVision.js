@@ -38,7 +38,7 @@ export class GeminiVision {
   // Trả về [{x, y, width, height, text, confidence}] theo pixel khung hình.
   // sourceLanguage (nếu explicit, khác 'auto') được dùng làm language hint (§5).
   // JSON hỏng hẳn → throw (kèm endpoint cho classifyProviderError);
-  // caller (dub.mask) fail-soft từng frame nên không BLOCK pipeline.
+  // caller (Media Composer OCR) fail-soft từng frame nên không BLOCK pipeline.
   async detectSubtitle({ imagePath, width, height, sourceLanguage }) {
     const data = fs.readFileSync(imagePath).toString('base64')
     const w = Number(width) || 1280

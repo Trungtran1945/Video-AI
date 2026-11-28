@@ -21,7 +21,7 @@ const providerLabels = {
   gemini: 'Gemini', openai: 'OpenAI', anthropic: 'Anthropic', huggingface: 'HuggingFace',
   flux: 'FLUX', stable_diffusion: 'Stable Diffusion', google_image: 'Google Image', huggingface_inference: 'HF Inference',
   kling: 'Kling', hailuo: 'Hailuo', pixverse: 'PixVerse', runway: 'Runway', luma: 'Luma',
-  elevenlabs: 'ElevenLabs', google_tts: 'Google TTS', azure_speech: 'Azure Speech', openai_tts: 'OpenAI TTS',
+  google_cloud_tts: 'Google Cloud TTS', google_tts: 'Google TTS', azure_speech: 'Azure Speech',
   voicestudio: 'VoiceStudio (Local)', edge_tts: 'Edge TTS (Miễn phí)',
   whisper: 'Whisper (OpenAI/Groq)', openai_whisper: 'OpenAI Whisper', faster_whisper: 'Faster Whisper',
 };

@@ -4,7 +4,6 @@ import { authMiddleware } from '../../middleware/auth.js'
 import { sendError } from '../../lib/httpError.js'
 import { getQuotaSnapshot } from '../../services/quotaGuardService.js'
 import VoiceStudio from '../../providers/tts/voiceStudio.js'
-import ZeroTts from '../../providers/tts/zeroTts.js'
 
 const router = Router()
 router.use(authMiddleware)
@@ -59,12 +58,10 @@ router.get('/', async (req, res) => {
       ],
       tts: [
         decorate('voicestudio'),
-        decorate('zerotts'),
         decorate('edge_tts'),
-        decorate('elevenlabs'),
+        decorate('google_cloud_tts'),
         decorate('google_tts'),
         decorate('azure_speech', false),
-        decorate('openai_tts'),
       ],
       vision: [
         decorate('gemini'),
@@ -93,7 +90,7 @@ router.get('/', async (req, res) => {
 // dùng 1 request này thay cho list() + N quota() (task §4.7/4.8); nếu chưa dùng được
 // thì ít nhất cache client-side + chỉ query providers có active key.
 // Chỉ query providers user thực sự cần: có active key, hoặc request explicitly qua
-// ?providers=a,b (cho keyless providers như zerotts/edge_tts). Không expose keys.
+// ?providers=a,b (cho keyless providers như edge_tts/google_tts). Không expose keys.
 router.get('/quota-summary', async (req, res) => {
   try {
     let keyProviders = []
@@ -128,14 +125,6 @@ router.get('/:provider/health', async (req, res) => {
   if (provider === 'voicestudio') {
     const vs = new VoiceStudio()
     const health = await vs.checkHealth()
-    if (!health.ok) {
-      return res.status(503).json({ provider, ok: false, ...health })
-    }
-    return res.json({ provider, ok: true, ...health })
-  }
-  if (provider === 'zerotts') {
-    const zt = new ZeroTts()
-    const health = await zt.checkHealth()
     if (!health.ok) {
       return res.status(503).json({ provider, ok: false, ...health })
     }

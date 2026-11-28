@@ -15,7 +15,7 @@
 ## I. TỔNG QUAN CHIẾN DỊCH (EXECUTIVE SUMMARY)
 
 Chiến dịch làm cứng bảo mật nền tảng Video AI Platform được tiến hành nhằm nâng cấp toàn diện hệ thống từ kiến trúc ban đầu lên chuẩn **OWASP ASVS 4.0 Level 2**, loại bỏ toàn bộ 31 lỗ hổng bảo mật được phát hiện trong giai đoạn Baseline Audit (`SEC-01` đến `SEC-31`), đồng thời tuân thủ các nguyên tắc cốt lõi:
-1. **Zero Breaking Changes:** Giữ nguyên 100% hợp đồng API và trải nghiệm người dùng trên Frontend (React 18 + Vite), Mobile và các service AI pipelines (Google Gemini, OpenAI, Whisper, ZeroTTS, VoiceStudio, FFmpeg).
+1. **Zero Breaking Changes:** Giữ nguyên 100% hợp đồng API và trải nghiệm người dùng trên Frontend (React 18 + Vite), Mobile và các service AI pipelines (Google Gemini, OpenAI, Whisper, VoiceStudio, FFmpeg).
 2. **Zero Test Regressions:** Bộ test hồi quy được mở rộng từ 197 test files lên **217/217 test files ALL PASS** (100%), backend lint 0 error, frontend lint 0 error, frontend build hoàn tất thành công.
 3. **Quy trình 5 bước nghiêm ngặt:** `CHỌN 1 TASK -> IMPLEMENT -> TEST -> ARCHITECTURAL REVIEW -> QA PASS GATE -> CHUYỂN TASK KẾ TIẾP`. Không nhảy cóc, không merge/push tự ý khi chưa có lệnh từ người dùng.
 

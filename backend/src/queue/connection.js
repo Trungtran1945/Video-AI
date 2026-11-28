@@ -52,7 +52,11 @@ export function buildRedisConnectionInfo(redisCfg = config.redis) {
 
 const { endpoint, options: redisOptions } = buildRedisConnectionInfo()
 
-export const connection = new IORedis(redisOptions)
+// Trong test không có Redis: chỉ kết nối khi có lệnh gọi thực sự, để client
+// không giữ process sống (queue features đã có sẵn memory fallback).
+export const connection = new IORedis(
+  process.env.NODE_ENV === 'test' ? { ...redisOptions, lazyConnect: true } : redisOptions
+)
 
 /**
  * Dedicated connection factory (Redis bắt buộc — BullMQ best practice).

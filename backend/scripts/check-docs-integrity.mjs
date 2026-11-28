@@ -54,7 +54,6 @@ export const REQUIRED_PIPELINE_CHAINS = {
     'dub.stt',
     'dub.merge',
     'dub.translate',
-    'dub.mask',
     'dub.ttsAlign',
     'dub.render',
   ],

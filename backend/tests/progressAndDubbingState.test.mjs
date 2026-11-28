@@ -70,9 +70,9 @@ assert(res1.body?.params?.audioMode === 'ORIGINAL_ONLY', 'AC-L04: audioMode tự
 // 2. Cho phép đổi provider khi project ở trạng thái 'failed' (AC-L04)
 const pFailed = 'proj-state-failed'
 await makeProject(pFailed, 'failed', { enableDubbing: true, voiceProvider: 'edge_tts', audioMode: 'DUB_MIX' })
-const res2 = await patchDubbing(pFailed, { enableDubbing: true, voiceProvider: 'elevenlabs', voiceId: 'voice-123' })
+const res2 = await patchDubbing(pFailed, { enableDubbing: true, voiceProvider: 'google_cloud_tts', voiceId: 'voice-123' })
 assert(res2.status === 200, 'AC-L04: PATCH dubbing thành công khi pipeline failed')
-assert(res2.body?.params?.voiceProvider === 'elevenlabs', 'AC-L04: Đổi sang elevenlabs thành công')
+assert(res2.body?.params?.voiceProvider === 'google_cloud_tts', 'AC-L04: Đổi sang google_cloud_tts thành công')
 assert(res2.body?.params?.voiceId === 'voice-123', 'AC-L04: Cập nhật voiceId thành công')
 
 // 3. Cho phép chỉnh sửa khi project ở trạng thái 'queued' (AC-L04)
@@ -104,28 +104,28 @@ function computeProgress(stages, jobByStage, effectiveStatus, activeRunningStage
   return Math.min(99, Math.max(projectProgress || 0, calculated))
 }
 
-const dubStages = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask', 'dub.ttsAlign', 'dub.render']
+const dubStages = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.ttsAlign', 'dub.render']
 
 // Khi vừa tạo (chưa stage nào xong): progress = 0%
 const prog0 = computeProgress(dubStages, {}, 'queued', null, 0)
 assert(prog0 === 0, 'AC-L03: Chưa có stage nào hoàn thành -> tiến trình 0%')
 
-// Khi xong 3/7 stage (dub.ingest, dub.stt, dub.merge): ~43%
+// Khi xong 3/6 stage (dub.ingest, dub.stt, dub.merge): 50%
 const jobs3 = {
   'dub.ingest': { status: 'success' },
   'dub.stt': { status: 'success' },
   'dub.merge': { status: 'success' },
 }
 const prog3 = computeProgress(dubStages, jobs3, 'running', null, 0)
-assert(prog3 === 43, `AC-L03: Xong 3/7 stage -> tiến trình ~43% (got ${prog3}%)`)
+assert(prog3 === 50, `AC-L03: Xong 3/6 stage -> tiến trình 50% (got ${prog3}%)`)
 
-// Khi xong 3/7 stage và stage 4 (dub.translate) đang chạy được 50%
+// Khi xong 3/6 stage và stage 4 (dub.translate) đang chạy được 50%
 const jobs3andHalf = {
   ...jobs3,
   'dub.translate': { status: 'running', progress: 50 },
 }
 const prog3Half = computeProgress(dubStages, jobs3andHalf, 'running', 'dub.translate', 0)
-assert(prog3Half === 50, `AC-L03: Xong 3/7 stage + 50% stage 4 -> tiến trình 50% (got ${prog3Half}%)`)
+assert(prog3Half === 58, `AC-L03: Xong 3/6 stage + 50% stage 4 -> tiến trình 58% (got ${prog3Half}%)`)
 
 // Khi tất cả các stage xong hoặc effectiveStatus = completed: 100%
 const progDone = computeProgress(dubStages, jobs3, 'completed', null, 0)

@@ -86,7 +86,7 @@ Tài liệu theo dõi trạng thái cài đặt thực tế của các tính nă
 - `[DONE]` Tự phục hồi sau khởi động lại máy chủ (`recoverStaleProjects`, `recoverUploadSessions`).
 - `[DONE]` Durable cleanup outbox tasks (`project_cleanup_tasks` và `cleanupWorker`).
 - `[DONE]` Quản lý đa API key (Gemini, OpenAI, ElevenLabs) với thanh giám sát Quota Free Tier.
-- `[DONE]` Tích hợp sidecar ZeroTTS Python trong môi trường phát triển cục bộ (`npm run dev`).
+- `[REMOVED]` Đã gỡ bỏ hoàn toàn sidecar ZeroTTS Python; `npm run dev` chỉ khởi động API.
 - `[DONE]` Liên kết tài khoản YouTube qua Google OAuth (PKCE) và xuất bản video.
 - `[DONE]` Thông báo hoàn thành/thất bại qua email bằng Nodemailer SMTP.
 - `[DONE]` Nâng cấp cơ sở dữ liệu lên **PostgreSQL 16+** hoàn tất (`pg.Pool`, RLS tenant isolation).

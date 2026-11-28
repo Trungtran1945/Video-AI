@@ -37,8 +37,7 @@ export function applyVoiceOverride(candidates, providerId, voiceName) {
   if (NO_VOICE_SELECTION.has(id)) return candidates
   const target = (candidates || []).find((c) => c?.id === id)
   if (!target?.provider) return candidates
-  if (id === 'elevenlabs') target.provider.voiceId = name
-  else target.provider.voice = name
+  target.provider.voice = name
   return candidates
 }
 
@@ -140,10 +139,10 @@ export async function dubTtsAlign(ctx) {
   const llm = llmCandidates[0] || null
   const segDir = ensureDir(path.join(projectDir(project.id), 'audio_segments'))
 
-  // VoiceStudio / Local TTS đang tải model/service → chờ bounded thay vì đánh fail
+  // VoiceStudio đang tải model/service → chờ bounded thay vì đánh fail
   // ngay; hết trần thì để failover xử lý (edge_tts/mock).
   const preferred = ttsCandidates[0]
-  if ((preferred?.id === 'voicestudio' || preferred?.id === 'zerotts') && typeof preferred.provider?.waitForReady === 'function') {
+  if (preferred?.id === 'voicestudio' && typeof preferred.provider?.waitForReady === 'function') {
     setProgress(2)
     const ready = await preferred.provider.waitForReady(undefined, signal)
     if (signal?.aborted) throw new Error('Cancelled')
@@ -156,12 +155,12 @@ export async function dubTtsAlign(ctx) {
   // thì reuse, chỉ synth phần thiếu. Đổi text/voice → fingerprint đổi → synth mới.
   try { fs.mkdirSync(segDir, { recursive: true }) } catch (_) {}
 
-  // Provider hỗ trợ tốc độ native (Edge/OpenAI) → synthesize đúng tốc độ,
+  // Provider hỗ trợ tốc độ native (Edge / Google Cloud TTS) → synthesize đúng tốc độ,
   // tránh méo giọng do filter atempo (docs/05 §B.5).
-  // ZeroTTS upstream ONNX model không hỗ trợ tham số speed trực tiếp, nên sử dụng FFmpeg tempo fitting.
+  // Provider không có tham số speed thì dùng FFmpeg tempo fitting.
   // TransFlow MAX_FIT_TEMPO = 1.35: Chặn tốc độ tối đa ở 1.35x để giữ pitch tự nhiên,
   // không biến giọng đọc thành sóc chuột lách chách.
-  const supportsNativeSpeedFor = (cand) => cand?.id === 'edge_tts' || cand?.id === 'openai_tts'
+  const supportsNativeSpeedFor = (cand) => cand?.id === 'edge_tts' || cand?.id === 'google_cloud_tts'
   const SPEED_MIN = 0.5
   const SPEED_MAX = 1.35
   const KEY_LEVEL_CODES = new Set([
@@ -566,9 +565,9 @@ async function synthWithFailover(candidates, text, segDir, _segKey, job, project
   if (!clean) throw new Error('TTS text rỗng')
   if (signal?.aborted) throw new Error('Cancelled')
 
-  // Ensure failover allows at least 1 attempt for keyless/free providers (edge_tts, zerotts, mock)
+  // Ensure failover allows at least 1 attempt for keyless/free providers (edge_tts, google_tts, mock)
   // rather than cutting the chain with maxAttempts=4
-  const keylessIdx = candidates.findIndex((c) => ['edge_tts', 'zerotts', 'mock', 'google_tts', 'voicestudio'].includes(c.id) || KEYLESS.has(c.id))
+  const keylessIdx = candidates.findIndex((c) => ['edge_tts', 'google_tts', 'mock', 'voicestudio'].includes(c.id) || KEYLESS.has(c.id))
   const maxAttempts = keylessIdx >= 0
     ? Math.max(candidates.length, keylessIdx + 1)
     : Math.max(4, candidates.length)

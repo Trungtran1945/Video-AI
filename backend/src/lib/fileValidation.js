@@ -20,7 +20,7 @@ export class FileValidationError extends Error {
 }
 
 export const FILE_SIZE_LIMITS = Object.freeze({
-  VIDEO: 2 * 1024 * 1024 * 1024,      // 2GB
+  VIDEO: 4 * 1024 * 1024 * 1024,      // 4GB (video nền composer ~3GB)
   AUDIO: 200 * 1024 * 1024,           // 200MB
   IMAGE: 20 * 1024 * 1024,            // 20MB
   SUBTITLE: 10 * 1024 * 1024,         // 10MB

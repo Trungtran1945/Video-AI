@@ -16,6 +16,7 @@ const { initSchema } = await import('../src/db/schema.js')
 const { run, query } = await import('../src/db/query.js')
 const { default: dubMerge, validateForRender } = await import('../src/pipeline/stages/dubMerge.js')
 const { buildAss } = await import('../src/pipeline/stages/dubRender.js')
+const { DEFAULT_SUBTITLE_STYLE } = await import('../src/lib/subtitleStyle.js')
 
 await initSchema()
 
@@ -109,15 +110,14 @@ await run('UPDATE transcript_segments SET translation = ? WHERE id = ?', ['Đây
 // 6. Test 5: Subtitle rendering (buildAss) produces deterministic bottom position without OCR bboxes
 {
   const segments = await query('SELECT * FROM transcript_segments WHERE project_id = ? ORDER BY index_num ASC', [pid])
-  const assPath = buildAss(tmpDir, segments, [], {
+  const assPath = buildAss(tmpDir, segments, DEFAULT_SUBTITLE_STYLE, {
     width: 1280,
     height: 720,
     title: 'ASR Subtitle Test',
-    subPosition: 'bottom',
   })
   const assContent = fs.readFileSync(assPath, 'utf8')
   assert(assContent.includes('Dialogue: 0,'), 'ASS file contains dialogue events')
-  assert(assContent.includes('\\an2\\pos(640,648)'), 'ASS places subtitles at deterministic bottom center (an2 pos)')
+  assert(assContent.includes('\\pos(640,648)\\an5'), 'ASS places subtitles at the configured box centre')
   assert(assContent.includes('Xin chào thế giới từ nhận dạng giọng nói'), 'ASS contains translated text 1')
   assert(assContent.includes('Đây là câu ASR thứ hai'), 'ASS contains translated text 2')
 }

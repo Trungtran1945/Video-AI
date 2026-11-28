@@ -104,7 +104,7 @@ export async function seed() {
     { id: 'gemini-free', provider: 'gemini', tier: 'free', requests_per_minute: 10, requests_per_day: 250, concurrency: 1 },
     { id: 'whisper-free', provider: 'whisper', tier: 'free', requests_per_minute: 20, requests_per_day: 2000, concurrency: 2 },
     { id: 'openai-free', provider: 'openai', tier: 'free', requests_per_minute: 3, requests_per_day: 200, concurrency: 1 },
-    { id: 'elevenlabs-free', provider: 'elevenlabs', tier: 'free', requests_per_minute: 2, requests_per_day: null, concurrency: 1 },
+    { id: 'google_cloud_tts-free', provider: 'google_cloud_tts', tier: 'free', requests_per_minute: 20, requests_per_day: null, concurrency: 4 },
     { id: 'huggingface-free', provider: 'huggingface', tier: 'free', requests_per_minute: 5, requests_per_day: null, concurrency: 1 },
     { id: 'azure_tts-free', provider: 'azure_tts', tier: 'free', requests_per_minute: 20, requests_per_day: null, concurrency: 2 },
   ]

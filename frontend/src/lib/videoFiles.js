@@ -1,5 +1,5 @@
 export const SUPPORTED_VIDEO_EXTENSIONS = Object.freeze(['.mp4', '.mov', '.m4v', '.mkv', '.webm'])
-export const MAX_UPLOAD_SIZE = 2 * 1024 * 1024 * 1024
+export const MAX_UPLOAD_SIZE = 4 * 1024 * 1024 * 1024
 
 const VIDEO_MIME_TYPES = Object.freeze({
   '.mp4': 'video/mp4',
@@ -27,7 +27,7 @@ export function validateVideoFileSelection(file) {
     throw new Error('Tệp video rỗng hoặc kích thước không hợp lệ')
   }
   if (file.size > MAX_UPLOAD_SIZE) {
-    throw new Error('File vượt quá giới hạn 2GB')
+    throw new Error('File vượt quá giới hạn 4GB')
   }
   const extension = videoExtension(file.name)
   if (!SUPPORTED_VIDEO_EXTENSIONS.includes(extension)) {

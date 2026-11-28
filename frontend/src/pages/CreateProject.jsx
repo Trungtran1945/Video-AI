@@ -83,7 +83,7 @@ export default function CreateProject() {
     stylePreset: null,
     enableDubbing: false,
     audioMode: 'DUB_MIX',
-    voiceProvider: 'elevenlabs',
+    voiceProvider: 'edge_tts',
     voiceName: '',
     subPosition: 'bottom',
   });
@@ -298,7 +298,6 @@ export default function CreateProject() {
           stylePreset: form.stylePreset,
           enableDubbing: isDub,
           audioMode: isDub ? (form.audioMode || 'DUB_MIX') : 'ORIGINAL_ONLY',
-          subPosition: form.subPosition || 'bottom',
           sourceVideoKey: form.sourceVideoKey,
           videoHash: form.videoHash,
           copyrightAcknowledged: copyrightAck,
@@ -311,7 +310,6 @@ export default function CreateProject() {
                 audioMode: form.audioMode || 'DUB_MIX',
                 voiceProvider: form.voiceProvider,
                 voiceName: form.voiceName,
-                subPosition: form.subPosition || 'bottom',
               }
             : {
                 stylePreset: form.stylePreset,
@@ -319,7 +317,6 @@ export default function CreateProject() {
                 targetLanguage: form.targetLanguage || 'vi',
                 enableDubbing: false,
                 audioMode: 'ORIGINAL_ONLY',
-                subPosition: form.subPosition || 'bottom',
               },
         };
       }

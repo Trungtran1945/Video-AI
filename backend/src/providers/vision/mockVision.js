@@ -52,7 +52,7 @@ export class MockVision {
   }
 
   /**
-   * Detect hardsub subtitle region (dub.mask test double).
+   * Detect hardsub subtitle region (Media Composer OCR test double).
    * Returns one fixed bottom-frame box so CI covers union→insert→render
    * without a real vision key. Ignores imagePath (no I/O).
    * @param {{imagePath?: string, width?: number, height?: number}} opts

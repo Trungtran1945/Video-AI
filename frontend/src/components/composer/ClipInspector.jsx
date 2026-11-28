@@ -3,14 +3,12 @@ import {
   Sliders,
   Clock,
   Volume2,
-  Type,
   Trash2,
   Layers,
   RotateCcw,
   Check,
   Video,
   Image as ImageIcon,
-  ScanText,
   FileAudio,
   AlertTriangle,
   Move,
@@ -22,7 +20,7 @@ import {
 import { useTimelineStore } from '../timeline/timelineStore';
 import { resolveStorageUrl, getMediaThumbnailUrl, isMediaVideo } from '@/lib/apiBase';
 
-const ALIGN_OPTIONS = [
+export const ALIGN_OPTIONS = [
   { id: 'top-left', label: 'TL', title: 'Góc trên - Trái' },
   { id: 'top', label: 'TC', title: 'Phía trên - Giữa' },
   { id: 'top-right', label: 'TR', title: 'Góc trên - Phải' },
@@ -40,7 +38,6 @@ export default function ClipInspector({
   onUpdateClip,
   onDeleteClip,
   onSetBackground,
-  onOpenOcr,
 }) {
   const { deleteClip } = useTimelineStore();
 
@@ -71,7 +68,6 @@ export default function ClipInspector({
 
   const clipType = selectedClip.clip_type || selectedClip.type || 'image';
   const isBgClip = clipType === 'background';
-  const isTextClip = clipType === 'text';
   const isAudioClip = clipType === 'voiceover' || clipType === 'music' || clipType === 'sfx';
   const isVisualClip = clipType === 'image' || clipType === 'video';
   const isVideoClip = clipType === 'video';
@@ -97,16 +93,6 @@ export default function ClipInspector({
     currentAsset?.mime_type?.startsWith('video/') ||
     /\.(mp4|webm|mov|mkv)(\?.*)?$/i.test(currentAsset?.secure_url || currentAsset?.url || currentAsset?.storageKey || currentAsset?.storage_key || '')
   );
-
-  // Parse style_json if available
-  let textStyle = { fontSize: 28, color: '#FFFFFF', bg: 'rgba(0,0,0,0.65)', position: 'bottom', fontFamily: 'Arial' };
-  try {
-    if (typeof selectedClip.style_json === 'string') {
-      textStyle = { ...textStyle, ...JSON.parse(selectedClip.style_json) };
-    } else if (selectedClip.style && typeof selectedClip.style === 'object') {
-      textStyle = { ...textStyle, ...selectedClip.style };
-    }
-  } catch {}
 
   const handleStartChange = (val) => {
     setStartInput(val);
@@ -147,22 +133,6 @@ export default function ClipInspector({
     onUpdateClip?.(selectedClip.id, {
       duration: num,
       out_sec: Number((inSec + num).toFixed(3)),
-    });
-  };
-
-  const handleTextChange = (val) => {
-    onUpdateClip?.(selectedClip.id, {
-      textContent: val,
-      text_content: val,
-      content: val,
-    });
-  };
-
-  const handleStyleChange = (key, val) => {
-    const updated = { ...textStyle, [key]: val };
-    onUpdateClip?.(selectedClip.id, {
-      style_json: JSON.stringify(updated),
-      style: updated,
     });
   };
 
@@ -575,20 +545,6 @@ export default function ClipInspector({
               </div>
             )}
 
-            {/* Quick Action: OCR if image */}
-            {clipType === 'image' && currentAsset && onOpenOcr && (
-              <div className="pt-1 border-t border-border/60">
-                <button
-                  type="button"
-                  onClick={() => onOpenOcr(currentAsset)}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border bg-background hover:bg-muted text-foreground text-xs font-medium transition cursor-pointer"
-                >
-                  <ScanText className="w-3.5 h-3.5 text-primary" />
-                  <span>Quét & Dịch chữ trên ảnh</span>
-                </button>
-              </div>
-            )}
-
             {/* Quick Action: Set as background */}
             {currentAsset && onSetBackground && (
               <div className="pt-1 border-t border-border/60">
@@ -785,125 +741,6 @@ export default function ClipInspector({
           </div>
         )}
 
-        {/* Text Overlay Style Controls */}
-        {isTextClip && (
-          <div className="p-3 rounded-xl bg-muted/30 border border-border space-y-3">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-              <Type className="w-3.5 h-3.5 text-primary" />
-              <span>Nội dung & Kiểu chữ</span>
-            </div>
-
-            <div>
-              <label className="text-[11px] text-muted-foreground mb-1 block">Văn bản hiển thị:</label>
-              <textarea
-                value={selectedClip.textContent || selectedClip.text_content || selectedClip.content || ''}
-                onChange={(e) => handleTextChange(e.target.value)}
-                rows={3}
-                className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-background border border-border text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 leading-relaxed"
-              />
-            </div>
-
-            <div>
-              <label className="text-[11px] text-muted-foreground mb-1 block">Phông chữ:</label>
-              <select
-                value={textStyle.fontFamily || 'Arial'}
-                onChange={(e) => handleStyleChange('fontFamily', e.target.value)}
-                className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-background border border-border text-foreground focus:outline-none"
-              >
-                <option value="Arial">Arial (Mặc định)</option>
-                <option value="Roboto">Roboto</option>
-                <option value="Montserrat">Montserrat</option>
-                <option value="Times New Roman">Times New Roman</option>
-              </select>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="text-[11px] text-muted-foreground mb-1 block">Cỡ chữ (px):</label>
-                <input
-                  type="number"
-                  min="14"
-                  max="72"
-                  value={textStyle.fontSize || 28}
-                  onChange={(e) => handleStyleChange('fontSize', parseInt(e.target.value, 10) || 28)}
-                  className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-background border border-border text-foreground font-mono focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="text-[11px] text-muted-foreground mb-1 block">Màu chữ:</label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="color"
-                    value={textStyle.color || '#FFFFFF'}
-                    onChange={(e) => handleStyleChange('color', e.target.value)}
-                    className="w-7 h-7 rounded border border-border cursor-pointer bg-transparent"
-                  />
-                  <span className="text-xs font-mono text-muted-foreground">{textStyle.color}</span>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label className="text-[11px] text-muted-foreground mb-1 block">Vị trí:</label>
-              <div className="grid grid-cols-3 gap-1.5">
-                {['top', 'center', 'bottom'].map((pos) => (
-                  <button
-                    key={pos}
-                    type="button"
-                    onClick={() => handleStyleChange('position', pos)}
-                    className={`py-1 text-xs rounded-md border capitalize font-medium transition cursor-pointer ${
-                      textStyle.position === pos
-                        ? 'bg-primary text-primary-foreground border-primary'
-                        : 'bg-background hover:bg-muted text-muted-foreground border-border'
-                    }`}
-                  >
-                    {pos === 'top' ? 'Trên' : pos === 'center' ? 'Giữa' : 'Dưới'}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="text-[11px] text-muted-foreground mb-1 block">Nền văn bản:</label>
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => handleStyleChange('bg', 'rgba(0,0,0,0.65)')}
-                  className={`px-2.5 py-1 text-xs rounded-lg border font-medium transition cursor-pointer ${
-                    textStyle.bg === 'rgba(0,0,0,0.65)' || !textStyle.bg
-                      ? 'bg-primary/20 text-primary border-primary/40'
-                      : 'bg-background hover:bg-muted text-muted-foreground border-border'
-                  }`}
-                >
-                  Đen mờ
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleStyleChange('bg', 'transparent')}
-                  className={`px-2.5 py-1 text-xs rounded-lg border font-medium transition cursor-pointer ${
-                    textStyle.bg === 'transparent'
-                      ? 'bg-primary/20 text-primary border-primary/40'
-                      : 'bg-background hover:bg-muted text-muted-foreground border-border'
-                  }`}
-                >
-                  Trong suốt
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleStyleChange('bg', '#000000')}
-                  className={`px-2.5 py-1 text-xs rounded-lg border font-medium transition cursor-pointer ${
-                    textStyle.bg === '#000000'
-                      ? 'bg-primary/20 text-primary border-primary/40'
-                      : 'bg-background hover:bg-muted text-muted-foreground border-border'
-                  }`}
-                >
-                  Đen đậm
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Delete Clip Footer */}

@@ -97,9 +97,7 @@ Sau khi hoàn thành mỗi task, toàn bộ bộ test hồi quy đã được ch
 5. **Tích Hợp Dịch Vụ AI & TTS:**
    - `geminiProvider.test.mjs`: PASS
    - `openaiProvider.test.mjs`: PASS
-   - `elevenlabsProvider.test.mjs`: PASS
-   - `zeroTtsIntegration.test.mjs`: PASS
-   - `zeroTtsSupervisor.test.mjs`: PASS
+   - `googleCloudTtsProvider.test.mjs`: PASS
 6. **Hạ Tầng Dữ Liệu & Hàng Đợi (Queue & DB):**
    - `dbPool.test.mjs`: PASS
    - `queryTenantIsolation.test.mjs`: PASS

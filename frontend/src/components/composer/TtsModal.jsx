@@ -3,16 +3,18 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Mic, Play, Pause, Loader2, Plus, X, AlertCircle, Volume2, Clock } from 'lucide-react';
 import { projectsApi } from '@/api/projects';
 
-const SAMPLE_VOICES = {
+export const SAMPLE_VOICES = {
   edge_tts: [
     { id: 'vi-VN-HoaiMyNeural', label: 'Hoài My (Nữ Việt Nam - Truyền cảm)' },
     { id: 'vi-VN-NamMinhNeural', label: 'Nam Minh (Nam Việt Nam - Trầm ấm)' },
     { id: 'en-US-JennyNeural', label: 'Jenny (Nữ tiếng Anh - US)' },
     { id: 'en-US-GuyNeural', label: 'Guy (Nam tiếng Anh - US)' },
   ],
-  elevenlabs: [
-    { id: '21m00Tcm4TlvDq8ikWAM', label: 'Rachel (Nữ nhẹ nhàng)' },
-    { id: 'AZnzlk1XvdvUeBnXmlld', label: 'Domi (Nữ mạnh mẽ)' },
+  google_cloud_tts: [
+    { id: 'vi-VN-Wavenet-A', label: 'Wavenet A (Nữ Việt Nam)' },
+    { id: 'vi-VN-Wavenet-B', label: 'Wavenet B (Nam Việt Nam)' },
+    { id: 'vi-VN-Wavenet-C', label: 'Wavenet C (Nữ Việt Nam)' },
+    { id: 'vi-VN-Wavenet-D', label: 'Wavenet D (Nam Việt Nam)' },
   ],
   voicestudio: [
     { id: 'vietnamese_female', label: 'Nữ Việt Nam (Local VoiceStudio)' },
@@ -198,7 +200,7 @@ export default function TtsModal({ isOpen, onClose, projectId, onAddVoiceover })
                   className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-background border border-border text-foreground font-medium focus:outline-none"
                 >
                   <option value="edge_tts">Edge-TTS (Miễn phí)</option>
-                  <option value="elevenlabs">ElevenLabs (Cao cấp)</option>
+                  <option value="google_cloud_tts">Google Cloud TTS (4M/tháng)</option>
                   <option value="voicestudio">VoiceStudio (Local)</option>
                   <option value="google_tts">Google TTS</option>
                 </select>

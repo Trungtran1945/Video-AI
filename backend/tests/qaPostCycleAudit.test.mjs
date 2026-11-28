@@ -90,25 +90,17 @@ console.log('\n--- B3: CreateProject canNext Guard ---')
 }
 
 // -------------------------------------------------------------
-// B4: MaskEditor Specific Error Catching
-// -------------------------------------------------------------
-console.log('\n--- B4: MaskEditor Specific Error Handling ---')
+// B4: Subtitle style dialog exposes every requested control in one place
+console.log('\n--- B4: Subtitle Style Dialog Controls ---')
 {
-  const maskSrc = read('frontend/src/components/MaskEditor.jsx')
-
-  assert(
-    maskSrc.includes('maskActionError') &&
-    maskSrc.includes('MASK_APPROVED_IMMUTABLE') &&
-    maskSrc.includes('Nhân bản tay'),
-    'B4.1 MaskEditor maps 409 MASK_APPROVED_IMMUTABLE to duplicate recommendation'
-  )
-  assert(
-    maskSrc.includes('chỉ đọc') || maskSrc.includes('tự động'),
-    'B4.2 MaskEditor handles auto/read-only mask errors with clear advice'
-  )
+  const dlg = read('frontend/src/components/SubtitleStyleDialog.jsx')
+  for (const [needle, label] of [
+    ['fontFamily', 'font family'], ['fontSize', 'font size'], ['fontColor', 'font colour'],
+    ['backgroundColor', 'background colour'], ['ratioX', 'position/size handle'],
+  ]) assert(dlg.includes(needle), `B4 dialog exposes ${label}`)
+  assert(!dlg.includes('opacity'), 'B4 dialog has no opacity control')
 }
 
-// -------------------------------------------------------------
 // D1 & D2: Dead API Removal & SSE Ticket Wiring
 // -------------------------------------------------------------
 console.log('\n--- D1 & D2: Dead API Clean-up & SSE Ticket Wiring ---')
@@ -137,18 +129,6 @@ console.log('\n--- D1 & D2: Dead API Clean-up & SSE Ticket Wiring ---')
 }
 
 // -------------------------------------------------------------
-// D4: Dashboard DUB Stepper Stages Count
-// -------------------------------------------------------------
-console.log('\n--- D4: Dashboard DUB Stepper Stages ---')
-{
-  const dashSrc = read('frontend/src/pages/Dashboard.jsx')
-
-  assert(
-    dashSrc.includes("'dub.mask'") && dashSrc.includes('dubStages'),
-    'D4.1 Dashboard dubStages includes dub.mask stage'
-  )
-}
-
 // -------------------------------------------------------------
 // D6: Analytics Null Display Fallback
 // -------------------------------------------------------------

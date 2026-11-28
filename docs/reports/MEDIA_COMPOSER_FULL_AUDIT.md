@@ -149,7 +149,7 @@ cd backend && node scripts/run-tests.mjs
 ## 6. CÁC ĐIỂM CẦN LƯU Ý KHI VẬN HÀNH
 
 - **Môi trường FFmpeg:** Phiên bản FFmpeg 9.0.1 đã được xác minh trên máy chủ cục bộ với đầy đủ bộ mã hóa `libx264`, `libmp3lame`, `aac` và `libass`. Khi triển khai sang Docker/Linux, đảm bảo gói `ffmpeg` và `libass` được cài đặt đầy đủ.
-- **Dịch vụ AI bên ngoài:** Tính năng OCR Text Detection và TTS Generation sử dụng API key (`GEMINI_API_KEY`, `ELEVENLABS_API_KEY`). Nếu không có key, hệ thống fallback về voice offline hoặc trả thông báo lỗi xác thực rõ ràng, không làm gián đoạn các tính năng dựng video cơ bản.
+- **Dịch vụ AI bên ngoài:** Tính năng OCR Text Detection dùng `GEMINI_API_KEY`; TTS Generation dùng Edge TTS (keyless) hoặc Google Cloud TTS (`GOOGLE_CLOUD_TTS_API_KEY`). Nếu không có key, hệ thống fallback về Edge TTS/gTTS hoặc trả thông báo lỗi xác thực rõ ràng, không làm gián đoạn các tính năng dựng video cơ bản.
 
 ---
 

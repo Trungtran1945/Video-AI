@@ -16,6 +16,7 @@ export const projectsApi = {
   regenerate: (id, fromStage) =>
     api.post(`/projects/${id}/regenerate`, fromStage ? { fromStage } : {}).then((r) => r.data),
   updateDubbing: (id, body) => api.patch(`/projects/${id}/dubbing`, body).then((r) => r.data),
+  updateSubtitleStyle: (id, body) => api.patch(`/projects/${id}/subtitle-style`, body).then((r) => r.data),
   remove: (id) => api.delete(`/projects/${id}`).then((r) => r.data),
   // Pipeline tự chạy sau POST /projects; chạy lại dùng regenerate()/retryJob()/redub().
   // Hai endpoint start thủ công của backend không có nút UI nào gọi → gỡ khỏi client.
@@ -35,11 +36,6 @@ export const projectsApi = {
   patchSegmentTranslation: (id, segmentId, translation, revision) =>
     api.patch(`/projects/${id}/segments/${segmentId}/translation`, { translation, revision }).then((r) => r.data),
   redub: (id) => api.post(`/projects/${id}/translate-dub/redub`).then((r) => r.data),
-  // Manual/auto subtitle masks (che/làm mờ hardsub gốc)
-  masks: (id) => api.get(`/projects/${id}/masks`).then((r) => r.data),
-  createMask: (id, body) => api.post(`/projects/${id}/masks`, body).then((r) => r.data),
-  updateMask: (id, maskId, body) => api.patch(`/projects/${id}/masks/${maskId}`, body).then((r) => r.data),
-  deleteMask: (id, maskId) => api.delete(`/projects/${id}/masks/${maskId}`).then((r) => r.data),
   // Per-project glossary (phase 1: API only, chưa có UI quản lý)
   glossary: (id) => api.get(`/projects/${id}/glossary`).then((r) => r.data),
   addGlossaryTerm: (id, body) => api.post(`/projects/${id}/glossary`, body).then((r) => r.data),
@@ -65,6 +61,9 @@ export const projectsApi = {
       timeout: 10 * 60 * 1000,
       ...options,
     }).then((r) => unwrapAssets(r.data)),
+  // File lớn (video nền ~3GB) đi qua resumable TUS rồi đăng ký storageKey ở đây.
+  registerUploadedAsset: (id, body, options = {}) =>
+    api.post(`/projects/${id}/assets/from-upload`, body, options).then((r) => r.data?.asset || r.data),
   deleteAsset: (id, assetId) => api.delete(`/projects/${id}/assets/${assetId}`).then((r) => r.data),
   reorderAssets: (id, assetIds) => api.put(`/projects/${id}/assets/reorder`, { assetIds }).then((r) => unwrapAssets(r.data)),
   runOcr: (id, assetId) => api.post(`/projects/${id}/assets/${assetId}/ocr`).then((r) => r.data),

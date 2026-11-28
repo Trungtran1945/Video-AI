@@ -5,7 +5,7 @@ import { systemApi, youtubeApi } from '@/api/extra';
 import Layout from '@/components/Layout';
 import Loading from '@/components/Loading';
 import { VideoTimeline } from '@/components/timeline';
-import MaskEditor from '@/components/MaskEditor';
+import SubtitleStyleDialog from '@/components/SubtitleStyleDialog';
 import { useTimelineStore } from '@/components/timeline';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, FileText, Video, Mic, Captions, CheckCircle, Loader2, Circle, AlertCircle, AlertTriangle, Play, Pause, Download, RotateCcw, Scissors, Sparkles, Combine, Film, Trash2, FileAudio, Languages, AudioLines, XCircle, Clock, Search, Volume2, ArrowDownToLine, Info, BookOpen, Plus, Zap, Save, Youtube, ExternalLink, Pencil, Copy, ChevronDown, ChevronUp, EyeOff, SlidersHorizontal, Check, X, Settings2 } from 'lucide-react';
@@ -16,7 +16,14 @@ import { useJobEvents } from '@/hooks/useJobEvents';
 import ProjectHeader from '@/components/project/ProjectHeader';
 import PipelineStatus from '@/components/project/PipelineStatus';
 import ErrorState from '@/components/ErrorState';
-import { MediaLibrary, ComposerPreview, ClipInspector, FrameSettingsModal } from '@/components/composer';
+import { MediaLibrary, ComposerPreview, ClipInspector, FrameSettingsModal, OcrTranslateModal, ImageSettingsDialog } from '@/components/composer';
+import { computeNarrationAlignment, computeAppearanceSoundPlacement } from '@/lib/composerNarration';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -42,7 +49,6 @@ const stageIcons = {
   'dub.stt': Mic,
   'dub.merge': Combine,
   'dub.translate': Languages,
-  'dub.mask': Scissors,
   'dub.ttsAlign': AudioLines,
   'dub.render': Video,
   'composer.ingest': Sparkles,
@@ -52,7 +58,7 @@ const stageIcons = {
 
 const SUMMARY_STAGES = ['summary.transcribe', 'summary.sceneDetect', 'summary.analyze', 'summary.script', 'summary.align', 'summary.tts', 'summary.subtitle', 'summary.render'];
 
-const DUB_STAGES_ALL = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask', 'dub.ttsAlign', 'dub.render'];
+const DUB_STAGES_ALL = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.ttsAlign', 'dub.render'];
 
 // Shared FE vocabulary (lib/constants.jsx) — 'generating' is FE-only alias, cancellable like 'running'.
 const ACTIVE_STATUSES = SHARED_ACTIVE_STATUSES;
@@ -121,7 +127,8 @@ export default function ProjectDetail() {
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [targetLanguage, setTargetLanguage] = useState('vi');
-  const [activeRightTab, setActiveRightTab] = useState('video'); // 'video' | 'mask' | 'info'
+  const [activeRightTab, setActiveRightTab] = useState('video'); // 'video' | 'info'
+  const [subtitleDialogOpen, setSubtitleDialogOpen] = useState(false);
   const [retryingStage, setRetryingStage] = useState(null);
   const [timelineMinimized, setTimelineMinimized] = useState(false);
   const [glossaryTerms, setGlossaryTerms] = useState([]);
@@ -147,6 +154,9 @@ export default function ProjectDetail() {
   const [confirmResetTimeline, setConfirmResetTimeline] = useState(false);
   const [resettingTimeline, setResettingTimeline] = useState(false);
   const [showFrameModal, setShowFrameModal] = useState(false);
+  const [ocrAsset, setOcrAsset] = useState(null);
+  const [imageDialogClipId, setImageDialogClipId] = useState(null);
+  const [assetDialogClipId, setAssetDialogClipId] = useState(null);
   const [isEditingSummaryTitle, setIsEditingSummaryTitle] = useState(false);
   const [summaryTitleInput, setSummaryTitleInput] = useState('');
   const [savingSummaryRename, setSavingSummaryRename] = useState(false);
@@ -614,20 +624,25 @@ export default function ProjectDetail() {
 
       if (p.mode === 'MEDIA_COMPOSER') {
         const rawTracks = p.tracks || [];
-        const normTracks = rawTracks.map((t) => ({
-          id: t.id,
-          type: t.track_type || t.type,
-          track_type: t.track_type || t.type,
-          name: t.name,
-          isMuted: Boolean(t.muted),
-          muted: Boolean(t.muted),
-          volume: Number(t.volume ?? 1),
-          isLocked: Boolean(t.locked),
-          locked: Boolean(t.locked),
-        }));
+        // SFX và chữ overlay đã bị bỏ khỏi composer — ẩn các track cũ khi mở lại dự án.
+        const normTracks = rawTracks
+          .map((t) => ({
+            id: t.id,
+            type: t.track_type || t.type,
+            track_type: t.track_type || t.type,
+            name: t.name,
+            isMuted: Boolean(t.muted),
+            muted: Boolean(t.muted),
+            volume: Number(t.volume ?? 1),
+            isLocked: Boolean(t.locked),
+            locked: Boolean(t.locked),
+          }))
+          .filter((t) => !['sfx', 'text'].includes(t.track_type));
         setComposerTracks(normTracks);
 
-        const rawClips = p.timeline || [];
+        const rawClips = (p.timeline || []).filter(
+          (c) => !['sfx', 'text'].includes(c.clip_type || c.type)
+        );
         const normClips = rawClips.map((c, idx) => {
           const inSec = Number(c.in_sec ?? 0);
           const dur = Math.max(0.1, Number((c.out_sec != null && c.in_sec != null ? c.out_sec - c.in_sec : null) ?? c.duration_sec ?? c.duration ?? 4));
@@ -927,7 +942,7 @@ export default function ProjectDetail() {
     // Nếu người dùng không chỉ định stage, kiểm tra nếu tất cả các bước trước dub.render
     // đã hoàn tất (success/completed), tự động tiếp tục từ 'dub.render' thay vì chạy lại từ đầu.
     if (!fromStage && isDub) {
-      const dubStagesBeforeRender = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask'];
+      const dubStagesBeforeRender = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate'];
       if (dubConfig.enableDubbing) dubStagesBeforeRender.push('dub.ttsAlign');
       const allPredecessorsDone = dubStagesBeforeRender.every((st) => {
         const j = jobByStage?.[st];
@@ -939,12 +954,12 @@ export default function ProjectDetail() {
       }
     }
 
-    // Nếu người dùng đã sửa tay bản dịch, bỏ qua bước Dịch theo phong cách
-    // (dub.translate) và chạy từ bước Che chữ (dub.mask) trở đi.
+    // Bản dịch sửa tay: bỏ qua dub.translate và render lại từ dub.render
+    // (gate dịch đã được chuyển vào dub.render).
     if (!fromStage && isDub && transcript.some((s) => s.isTranslationManuallyEdited)) {
       const translateJob = jobByStage?.['dub.translate'];
       const translateDone = ['success', 'completed'].includes(translateJob?.status);
-      if (translateDone) fromStage = 'dub.mask';
+      if (translateDone) fromStage = 'dub.render';
     }
     // Nếu kịch bản SCRIPT_TO_VIDEO đã bị chỉnh sửa (outputStale), tự động tiếp tục từ bước
     // tạo giọng đọc hoặc bước chưa hoàn tất gần nhất.
@@ -1005,14 +1020,7 @@ export default function ProjectDetail() {
       };
       await projectsApi.updateDubbing(id, body);
       await load();
-      let nextStage = dubConfig.enableDubbing ? 'dub.ttsAlign' : 'dub.render';
-      if (!dubConfig.enableDubbing) {
-        const maskJob = jobByStage?.['dub.mask'];
-        const maskDone = ['success', 'completed'].includes(maskJob?.status);
-        if (!maskDone) {
-          nextStage = undefined;
-        }
-      }
+      const nextStage = dubConfig.enableDubbing ? 'dub.ttsAlign' : 'dub.render';
       try {
         await projectsApi.regenerate(id, nextStage);
       } catch (e) {
@@ -1252,6 +1260,159 @@ export default function ProjectDetail() {
       title: 'Đã thêm Clip vào Timeline',
       description: `Đã thêm lớp ${trackType} tại mốc ${startTime.toFixed(1)}s`,
     });
+  };
+
+  const getComposerTrackId = (trackType) => {
+    const current = storeTracks && storeTracks.length > 0 ? storeTracks : composerTracks;
+    const track = current.find((t) => (t.track_type || t.type) === trackType) || current[0];
+    return track?.id || 'track-1';
+  };
+
+  const handleOpenAssetSettings = (asset) => {
+    if (!asset) return;
+    const isImage = asset.kind === 'image';
+    const existing = storeClips.find(
+      (c) => (c.asset_id || c.assetId) === asset.id && (isImage ? ['image'].includes(c.clip_type || c.type) : true)
+    );
+    const openDialog = (id) => {
+      if (isImage) {
+        setImageDialogClipId(id);
+        setAssetDialogClipId(null);
+      } else {
+        setAssetDialogClipId(id);
+        setImageDialogClipId(null);
+      }
+    };
+    if (existing) {
+      openDialog(existing.id);
+      return;
+    }
+    // Tài nguyên chưa có trên timeline: tạo clip để dialog có đối tượng chỉnh sửa và lưu được.
+    const clipId = `clip-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const start = Math.max(0, Number(currentTime) || 0);
+    const clipType = asset.kind === 'background' ? 'background'
+      : asset.kind === 'video' ? 'video'
+      : asset.kind === 'bgm' || asset.kind === 'music' ? 'music'
+      : asset.kind === 'voiceover' ? 'voiceover'
+      : 'image';
+    const duration = Math.max(0.5, Number(asset.durationSec) || 4);
+    const audioId = ['voiceover', 'music', 'bgm'].includes(asset.kind) ? asset.id : null;
+    const newClip = {
+      id: clipId,
+      trackId: getComposerTrackId(clipType),
+      track_id: getComposerTrackId(clipType),
+      type: clipType,
+      clip_type: clipType,
+      assetId: asset.id,
+      asset_id: asset.id,
+      voice_audio_id: audioId,
+      audio_id: audioId,
+      start,
+      start_at_sec: start,
+      in_sec: 0,
+      out_sec: duration,
+      duration,
+      content: asset.name || '',
+      textContent: '',
+      text_content: '',
+      meta: { name: asset.name },
+      volume: 1.0,
+    };
+    addStoreClip(newClip);
+    setComposerClips((prev) => [...prev, newClip]);
+    openDialog(clipId);
+    toast({
+      title: 'Đã thêm tài nguyên vào Timeline',
+      description: 'Bạn có thể chỉnh riêng tài nguyên này trong hộp thoại vừa mở.',
+    });
+  };
+
+  const handleApplyImageNarration = ({ clip, audio, text }) => {
+    if (!clip || !audio?.audioId) return;
+    const alignment = computeNarrationAlignment({
+      imageStart: Number(clip.start ?? clip.start_at_sec ?? 0),
+      imageDuration: Number(clip.duration ?? 0.1),
+      audioDuration: audio.durationSec,
+    });
+
+    // Tự căn chỉnh: nếu lời dài hơn ảnh, kéo dài ảnh để không cắt tiếng.
+    if (alignment.extended) {
+      updateStoreClip(clip.id, {
+        duration: alignment.imageDuration,
+        out_sec: Number((Number(clip.in_sec ?? 0) + alignment.imageDuration).toFixed(3)),
+      });
+    }
+
+    const voiceClip = {
+      id: `clip-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      trackId: getComposerTrackId('voiceover'),
+      track_id: getComposerTrackId('voiceover'),
+      type: 'voiceover',
+      clip_type: 'voiceover',
+      assetId: audio.audioId,
+      asset_id: audio.audioId,
+      voice_audio_id: audio.audioId,
+      audio_id: audio.audioId,
+      start: alignment.voiceStart,
+      start_at_sec: alignment.voiceStart,
+      in_sec: 0,
+      out_sec: Number(alignment.voiceDuration.toFixed(3)),
+      duration: alignment.voiceDuration,
+      content: text || 'Giọng đọc AI',
+      textContent: text || '',
+      text_content: text || '',
+      meta: { narrationFor: clip.id, text: text || '' },
+      volume: 1.0,
+    };
+    addStoreClip(voiceClip);
+    setComposerClips((prev) => [...prev, voiceClip]);
+    toast({
+      title: 'Đã tạo giọng đọc AI',
+      description: `Căn chỉnh ${alignment.voiceStart.toFixed(1)}s → ${alignment.voiceEnd.toFixed(1)}s${alignment.extended ? ' (đã kéo dài ảnh cho khớp lời)' : ''}.`,
+    });
+  };
+
+  const handleInsertAppearanceSound = ({ clip, asset }) => {
+    if (!clip || !asset) return;
+    const placement = computeAppearanceSoundPlacement({
+      imageStart: Number(clip.start ?? clip.start_at_sec ?? 0),
+      audioDuration: asset.durationSec || 4,
+    });
+    const soundClip = {
+      id: `clip-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      trackId: getComposerTrackId('voiceover'),
+      track_id: getComposerTrackId('voiceover'),
+      type: 'voiceover',
+      clip_type: 'voiceover',
+      assetId: asset.id,
+      asset_id: asset.id,
+      voice_audio_id: asset.id,
+      audio_id: asset.id,
+      start: placement.start,
+      start_at_sec: placement.start,
+      in_sec: 0,
+      out_sec: Number(placement.duration.toFixed(3)),
+      duration: placement.duration,
+      content: asset.name || 'Âm thanh',
+      meta: { appearanceSoundFor: clip.id },
+      volume: 1.0,
+    };
+    addStoreClip(soundClip);
+    setComposerClips((prev) => [...prev, soundClip]);
+    toast({
+      title: 'Đã chèn âm thanh',
+      description: `Âm thanh phát từ ${placement.start.toFixed(1)}s, đúng lúc ảnh xuất hiện.`,
+    });
+  };
+
+  const handleOcrTextApplied = ({ assetId, text }) => {
+    if (!selectedComposerClip || !text) return;
+    updateStoreClip(selectedComposerClip.id, {
+      textContent: text,
+      text_content: text,
+      content: text,
+    });
+    toast({ title: 'Đã điền nội dung ảnh', description: 'Chữ từ ảnh đã được đưa vào nội dung thuyết minh.' });
   };
 
   const handleSetBackground = (asset) => {
@@ -1887,6 +2048,7 @@ export default function ProjectDetail() {
                 onRefresh={handleRefreshAssets}
                 onAddClipToTimeline={handleAddComposerClip}
                 onSetBackground={handleSetBackground}
+                onEditAsset={handleOpenAssetSettings}
               />
             </div>
 
@@ -1908,16 +2070,6 @@ export default function ProjectDetail() {
                 }}
               />
             </div>
-
-            {/* Right: Clip Inspector */}
-            <div className="w-full md:w-72 shrink-0 border-l border-border h-full overflow-hidden bg-card/40">
-              <ClipInspector
-                selectedClip={selectedComposerClip}
-                assets={composerAssets}
-                onUpdateClip={(id, upd) => updateStoreClip(id, upd)}
-                onDeleteClip={(id) => deleteStoreClip(id)}
-              />
-            </div>
           </div>
 
           {/* 5. Lower Workspace: Multi-track Timeline */}
@@ -1928,7 +2080,7 @@ export default function ProjectDetail() {
                   <Sparkles className="w-3.5 h-3.5 shrink-0" />
                   Dòng thời gian đang trống: Nhấn nút <strong>"+"</strong> trên tư liệu từ Thư viện Media hoặc bấm <strong>"Tự động sắp xếp"</strong> để bắt đầu biên tập.
                 </span>
-                <span className="text-[11px] text-muted-foreground/80 hidden sm:inline">Hỗ trợ 7 tracks NLE chuyên nghiệp</span>
+                <span className="text-[11px] text-muted-foreground/80 hidden sm:inline">Hỗ trợ 5 tracks NLE chuyên nghiệp</span>
               </div>
             )}
             <VideoTimeline
@@ -1969,6 +2121,55 @@ export default function ProjectDetail() {
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
+
+          {/* Cài đặt riêng từng ảnh — mở từ nút trên card ảnh trong Media Library */}
+          <ImageSettingsDialog
+            open={Boolean(imageDialogClipId)}
+            onOpenChange={(v) => { if (!v) setImageDialogClipId(null); }}
+            clip={storeClips.find((c) => c.id === imageDialogClipId) || null}
+            projectId={project.id}
+            assets={composerAssets}
+            audioAssets={composerAssets.filter((a) =>
+              ['voiceover', 'music', 'bgm'].includes(a.kind) || a.mimeType?.startsWith('audio/')
+            )}
+            onUpdateClip={(id, upd) => updateStoreClip(id, upd)}
+            onApplyNarration={handleApplyImageNarration}
+            onInsertSound={handleInsertAppearanceSound}
+            onOpenOcr={setOcrAsset}
+            onAssetsRefresh={handleRefreshAssets}
+          />
+
+          {/* Cài đặt riêng cho video/audio/nền — inspector nằm trong dialog, không chiếm ngoài trang */}
+          <Dialog open={Boolean(assetDialogClipId)} onOpenChange={(v) => { if (!v) setAssetDialogClipId(null); }}>
+            <DialogContent className="max-w-md p-0">
+              <DialogHeader className="px-4 pt-4 pb-2">
+                <DialogTitle className="text-sm">Cài đặt tài nguyên</DialogTitle>
+              </DialogHeader>
+              <div className="max-h-[70vh] overflow-y-auto [&::-webkit-scrollbar]:hidden" style={{ scrollbarWidth: 'none' }}>
+                <ClipInspector
+                  selectedClip={storeClips.find((c) => c.id === assetDialogClipId) || null}
+                  assets={composerAssets}
+                  onUpdateClip={(id, upd) => updateStoreClip(id, upd)}
+                  onDeleteClip={(id) => { deleteStoreClip(id); setAssetDialogClipId(null); }}
+                />
+              </div>
+            </DialogContent>
+          </Dialog>
+
+          {/* OCR — chỉ dùng để điền nội dung chữ của ảnh (không tạo chữ overlay) */}
+          {ocrAsset && (
+            <OcrTranslateModal
+              isOpen={!!ocrAsset}
+              onClose={() => setOcrAsset(null)}
+              asset={ocrAsset}
+              projectId={project.id}
+              onAddOverlay={(payload) => {
+                handleOcrTextApplied(payload);
+                setOcrAsset(null);
+                handleRefreshAssets?.();
+              }}
+            />
+          )}
 
           {/* Delete Dialog */}
           <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
@@ -2358,7 +2559,7 @@ export default function ProjectDetail() {
                     )}
                   </div>
                   <div className="text-[11px] text-muted-foreground truncate">
-                    Bản dịch hoàn tất. Vui lòng rà soát phụ đề dịch và vùng che chữ (Mask) trước khi render bản cuối.
+                    Bản dịch hoàn tất. Vui lòng rà soát phụ đề dịch trước khi render bản cuối.
                   </div>
                 </div>
               </div>
@@ -2426,13 +2627,13 @@ export default function ProjectDetail() {
             </div>
           )}
 
-          {/* 3. Main Workspace: Transcript (chính) + Video/output/mask tabs */}
+          {/* 3. Main Workspace: Transcript (chính) + Video/output tabs */}
           <div className="flex-1 flex min-h-0 max-md:flex-col">
             {/* Left Panel: Transcript Editor (dominant) */}
             <div className="w-[58%] max-md:w-full flex flex-col min-h-0 border-r border-border max-md:border-r-0 max-md:border-b">
               {outputStale && !isActive && (
                 <div className="shrink-0 mx-3 mt-3 flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" /> Video hiện tại chưa phản ánh thay đổi mask. Nhấn Chạy lại để cập nhật.
+                  <AlertCircle className="w-4 h-4 shrink-0" /> Video hiện tại chưa phản ánh thay đổi phụ đề. Nhấn Chạy lại để cập nhật.
                 </div>
               )}
               <TranscriptEditor
@@ -2476,16 +2677,13 @@ export default function ProjectDetail() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveRightTab('mask')}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
-                      activeRightTab === 'mask'
-                        ? 'bg-background text-foreground shadow-xs border border-border'
-                        : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
-                    }`}
+                    onClick={() => setSubtitleDialogOpen(true)}
+                    disabled={isActive}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors disabled:cursor-not-allowed"
                   >
-                    <Scissors className="w-3.5 h-3.5 text-primary" />
-                    <span>Che chữ (Mask)</span>
-                    {outputStale && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" title="Mask đổi chưa render lại" />}
+                    <Captions className="w-3.5 h-3.5 text-primary" />
+                    <span>Chỉnh phụ đề</span>
+                    {outputStale && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" title="Phụ đề đổi chưa render lại" />}
                   </button>
                   <button
                     type="button"
@@ -2700,18 +2898,6 @@ export default function ProjectDetail() {
                         <span className="text-xs max-w-xs">Nhấn "Chạy lại" từ thanh công cụ để bắt đầu xuất bản video thành phẩm.</span>
                       </div>
                     )}
-                  </div>
-                )}
-
-                {activeRightTab === 'mask' && (
-                  <div className="p-3">
-                    <MaskEditor
-                      projectId={id}
-                      sourceUrl={sourceUrl}
-                      disabled={isActive}
-                      outputStale={outputStale}
-                      onMaskChange={load}
-                    />
                   </div>
                 )}
 
@@ -3013,6 +3199,16 @@ export default function ProjectDetail() {
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
+
+          <SubtitleStyleDialog
+            open={subtitleDialogOpen}
+            onOpenChange={setSubtitleDialogOpen}
+            projectId={id}
+            sourceUrl={sourceUrl}
+            initialStyle={project?.params?.subtitleStyle}
+            onSaved={load}
+            disabled={isActive}
+          />
 
           <AlertDialog open={!!glossaryDeleteTarget} onOpenChange={(open) => { if (!open) setGlossaryDeleteTarget(null); }}>
             <AlertDialogContent className="bg-card border-border text-foreground">

@@ -12,7 +12,6 @@ import apiKeysRouter from './apiKeys.js'
 import logsRouter from './logs.js'
 import adminRouter from './admin.js'
 import dubDataRouter from './dubData.js'
-import masksRouter from './masks.js'
 import eventsRouter from './events.js'
 import confirmPreviewRouter from './confirmPreview.js'
 import scriptUploadsRouter from './scriptUploads.js'
@@ -33,7 +32,6 @@ router.use('/projects', composerAssetsRouter) // MEDIA_COMPOSER media library & 
 router.use('/script-uploads', uploadRateLimiter, scriptUploadsRouter)
 router.use('/youtube', youtubeRouter)
 router.use('/', dubDataRouter) // /style-presets + /projects/:id/transcript
-router.use('/', masksRouter) // /projects/:id/masks (manual mask CRUD + auto derive)
 router.use('/', eventsRouter) // SSE GET /projects/:id/events
 // Một router phục vụ cả 2 protocol dưới cả 2 prefix (backward-compat, có test
 // uploadHttpContract khóa lại): canonical là POST /upload (multipart ≤50MB) và

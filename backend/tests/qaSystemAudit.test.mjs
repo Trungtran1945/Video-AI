@@ -347,8 +347,8 @@ console.log('\n--- F13: Upload Limits & Contract ---')
   const apiDocSrc = read('Video_AI_docs/docs/06_API.md')
 
   assert(
-    apiUploadSrc.includes('multipart') && apiUploadSrc.includes('50MB') && apiUploadSrc.includes('2GB'),
-    'F13.1 upload.js documents multipart 50MB vs resumable 2GB'
+    apiUploadSrc.includes('multipart') && apiUploadSrc.includes('50MB') && apiUploadSrc.includes('4GB'),
+    'F13.1 upload.js documents multipart 50MB vs resumable 4GB'
   )
   assert(
     apiDocSrc.includes('/uploads/init') && apiDocSrc.includes('/uploads/:id') && apiDocSrc.includes('DELETE'),
@@ -356,23 +356,7 @@ console.log('\n--- F13: Upload Limits & Contract ---')
   )
 }
 
-// -------------------------------------------------------------
-// F14: FFmpeg Missing Skip Guards (dubMaskWorkflow & dubMaskEdgeCases)
-// -------------------------------------------------------------
-console.log('\n--- F14: FFmpeg Skip Guards ---')
-{
-  const workflowSrc = read('backend/tests/dubMaskWorkflow.test.mjs')
-  const edgeCasesSrc = read('backend/tests/dubMaskEdgeCases.test.mjs')
-
-  assert(
-    workflowSrc.includes('ffmpeg missing') && workflowSrc.includes('process.exit(0)'),
-    'F14.1 dubMaskWorkflow skips with exit 0 when ffmpeg is missing'
-  )
-  assert(
-    edgeCasesSrc.includes('SKIP dubMaskEdgeCases') && edgeCasesSrc.includes('failures === 0 ? 0 : 1'),
-    'F14.2 dubMaskEdgeCases guards against missing ffmpeg and skips gracefully'
-  )
-}
+// F14 (dub.mask ffmpeg skip guards) removed together with the mask stage.
 
 // -------------------------------------------------------------
 // S1: Concurrency Admission Slot Fix Verification

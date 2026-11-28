@@ -6,13 +6,11 @@ import OpenAiLlm from './llm/openai.js'
 import MockLlm from './llm/mockLlm.js'
 import OpenAiWhisperAsr from './asr/openaiWhisper.js'
 import MockAsr from './asr/mockAsr.js'
-import ElevenLabsTts from './tts/elevenlabs.js'
-import OpenAiTts from './tts/openaiTts.js'
 import EdgeTts from './tts/edgeTts.js'
+import GoogleCloudTts from './tts/googleCloudTts.js'
 import GoogleTts from './tts/googleTts.js'
 import MockTts from './tts/mockTts.js'
 import VoiceStudio from './tts/voiceStudio.js'
-import ZeroTts from './tts/zeroTts.js'
 import GeminiVision from './vision/geminiVision.js'
 import MockVision from './vision/mockVision.js'
 import GoogleTranslate from './translate/googleTranslate.js'
@@ -40,11 +38,9 @@ export const PROVIDER_LABELS = {
   whisper: 'OpenAI Whisper',
   faster_whisper: 'Faster Whisper (local)',
   openai_whisper: 'OpenAI Whisper API',
-  elevenlabs: 'ElevenLabs',
-  openai_tts: 'OpenAI TTS',
   voicestudio: 'VoiceStudio (Local)',
-  zerotts: 'ZeroTTS (Local)',
   edge_tts: 'Edge TTS (miễn phí)',
+  google_cloud_tts: 'Google Cloud TTS (4M ký tự/tháng miễn phí)',
   google_tts: 'Google TTS (miễn phí)',
   azure_speech: 'Azure Speech',
   clip: 'CLIP (local)',
@@ -61,20 +57,21 @@ const ENV_KEYS = {
   // Whisper tương thích OpenAI — Groq free dùng key riêng, OpenAI là fallback cuối
   whisper: ['WHISPER_API_KEY', 'GROQ_API_KEY', 'OPENAI_API_KEY'],
   openai_whisper: ['WHISPER_API_KEY', 'GROQ_API_KEY', 'OPENAI_API_KEY'],
-  elevenlabs: ['ELEVENLABS_API_KEY'],
-  openai_tts: ['OPENAI_API_KEY'],
   voicestudio: ['VOICESTUDIO_API_KEY'],
+  google_cloud_tts: ['GOOGLE_CLOUD_TTS_API_KEY'],
   translate: ['GOOGLE_TRANSLATE_SCRIPT_URL'],
 }
 
 // Provider chạy không cần API key (VoiceStudio local, Edge-TTS của Microsoft, Google Translate via Apps Script, Mock providers).
-export const KEYLESS = new Set(['voicestudio', 'zerotts', 'edge_tts', 'google_tts', 'google_translate', 'mock', 'slide'])
+export const KEYLESS = new Set(['voicestudio', 'edge_tts', 'google_tts', 'google_translate', 'mock', 'slide'])
 
 // Demo mode (DEFAULT_PROVIDER_MODE=mock): người dùng clone repo chạy local
 // không cần API key. Provider thật vẫn đứng đầu khi có key/env, mock chỉ là
 // phương án cuối cùng (xem listProvidersForCapability/getProvider bên dưới).
 function isDemoMode() {
-  return config.defaultProviderMode === 'mock'
+  // Demo mock là tiện ích cho trial (development), không dành cho test —
+  // test cần đi đường provider thật để kiểm chứng fallback/error semantics.
+  return config.defaultProviderMode === 'mock' && process.env.NODE_ENV !== 'test'
 }
 
 function mockCandidate(type, factories) {
@@ -102,10 +99,8 @@ const REGISTRY = {
   },
   tts: {
     voicestudio: (key) => new VoiceStudio(key),
-    zerotts: (key) => new ZeroTts(key),
     edge_tts: (key) => new EdgeTts(key),
-    elevenlabs: (key) => new ElevenLabsTts(key),
-    openai_tts: (key) => new OpenAiTts(key),
+    google_cloud_tts: (key) => new GoogleCloudTts(key),
     google_tts: (key) => new GoogleTts(key),
     mock: (key) => new MockTts(key),
     azure_speech: null,
@@ -218,9 +213,9 @@ export async function listProvidersForCapability(userId, type, { id } = {}) {
       }
     }
   }
-  // Demo mode: thêm mock làm candidate cuối để failover khi provider thật
-  // hết key / hết quota / lỗi mạng. Provider thật vẫn giữ thứ tự ưu tiên.
-  if (!candidates.some((c) => c.id === 'mock')) {
+  // Demo mode: chỉ dùng mock khi KHÔNG có provider thật nào. Mock không được
+  // tham gia failover của provider thật (sẽ làm sai base/styled fallback semantics).
+  if (candidates.length === 0) {
     const fallback = mockCandidate(type, factories)
     if (fallback) candidates.push(fallback)
   }

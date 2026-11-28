@@ -15,10 +15,11 @@ export const SAMPLE_VOICES = {
     { id: 'vi-VN-HoaiMyNeural', label: 'Hoài My (Nữ)' },
     { id: 'vi-VN-NamMinhNeural', label: 'Nam Minh (Nam)' },
   ],
-  elevenlabs: [
-    { id: 'Rachel', label: 'Rachel' },
-    { id: 'Adam', label: 'Adam' },
-    { id: 'Josh', label: 'Josh' },
+  google_cloud_tts: [
+    { id: 'vi-VN-Wavenet-A', label: 'Wavenet A (Nữ)' },
+    { id: 'vi-VN-Wavenet-B', label: 'Wavenet B (Nam)' },
+    { id: 'vi-VN-Wavenet-C', label: 'Wavenet C (Nữ)' },
+    { id: 'vi-VN-Wavenet-D', label: 'Wavenet D (Nam)' },
   ],
 };
 
@@ -52,7 +53,7 @@ export default function VoiceStep({ form, update, optional }) {
         <input
           value={form.voiceName}
           onChange={(e) => update('voiceName', e.target.value)}
-          placeholder={form.voiceProvider === 'voicestudio' ? 'VD: default, alloy, echo, onyx...' : 'VD: Rachel, Adam, Josh...'}
+          placeholder={form.voiceProvider === 'voicestudio' ? 'VD: default, alloy, echo, onyx...' : 'VD: vi-VN-Wavenet-A...'}
           className="w-full px-3.5 py-2 rounded-lg bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
         />
 

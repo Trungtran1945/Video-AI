@@ -33,6 +33,7 @@ import { formatClip, formatTrack } from '../../services/composerService.js'
 import { validateBody, validateParams } from '../../middleware/validate.js'
 import { createProjectSchema, idParamSchema } from '../../validation/schemas.js'
 import { protectFields } from '../../middleware/massAssignment.js'
+import { normalizeSubtitleStyle, parseSubtitleStyle, SUBTITLE_FONT_FAMILIES } from '../../lib/subtitleStyle.js'
 
 const router = Router()
 router.use(authMiddleware)
@@ -286,6 +287,15 @@ router.post('/', validateBody(createProjectSchema), protectFields(['user_id', 'r
 
       params.outputFormat = ['mp4', 'mkv'].includes(b.outputFormat) ? b.outputFormat : 'mp4'
       params.translationVersion = TRANSLATION_VERSION
+      // Dự án mới kế thừa style phụ đề mặc định của user; style truyền rõ thắng.
+      if (!params.subtitleStyle) {
+        const userSettings = await queryOne(
+          'SELECT default_subtitle_style FROM settings WHERE user_id = ?',
+          [req.user.id]
+        )
+        const globalStyle = parseSubtitleStyle(userSettings?.default_subtitle_style)
+        if (globalStyle) params.subtitleStyle = globalStyle
+      }
     }
 
     let admission
@@ -1272,7 +1282,7 @@ router.post('/:id/regenerate', requireProjectOwner, async (req, res) => {
 
 // PATCH /api/v1/projects/:id/dubbing — đổi model/giọng TTS hoặc bật/tắt lồng tiếng
 // cho dub.ttsAlign sau khi project đã tạo (AC-D01..AC-D05).
-const VALID_VOICE_PROVIDERS = new Set(['voicestudio', 'edge_tts', 'elevenlabs', 'google_tts', 'azure_speech', 'openai_tts'])
+const VALID_VOICE_PROVIDERS = new Set(['voicestudio', 'edge_tts', 'google_cloud_tts', 'google_tts', 'azure_speech'])
 router.patch('/:id/dubbing', requireProjectOwner, async (req, res) => {
   try {
     const project = req.project
@@ -1350,6 +1360,58 @@ router.patch('/:id/dubbing', requireProjectOwner, async (req, res) => {
     res.json({ params: nextParams, outputStale: state.outputStale, output: state.output })
   } catch (err) {
     console.error('Update dubbing config error:', err)
+    sendError(res, 500, 'INTERNAL_ERROR', 'Internal server error')
+  }
+})
+
+// PATCH /api/v1/projects/:id/subtitle-style — style phụ đề TRANSLATE_DUB.
+// Tăng transcript_version để outputIsStale đánh dấu video cũ (cơ chế cũ từng dùng cho mask).
+router.patch('/:id/subtitle-style', validateParams(idParamSchema), requireProjectOwner, async (req, res) => {
+  try {
+    const project = req.project
+    if (String(project.mode || '').toUpperCase().replace('-', '_') !== 'TRANSLATE_DUB') {
+      return sendError(res, 400, ERR.VALIDATION, 'Chỉ dự án TRANSLATE_DUB có phụ đề')
+    }
+    if (await isPipelineRunning(project.id)) {
+      return sendError(res, 409, 'PIPELINE_RUNNING', 'Pipeline đang chạy — đợi xong rồi đổi phụ đề')
+    }
+    const raw = req.body
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return sendError(res, 400, ERR.VALIDATION, 'Payload phụ đề không hợp lệ')
+    }
+    const ALLOWED = ['fontFamily', 'bold', 'italic', 'fontSize', 'fontColor', 'backgroundColor', 'box']
+    const bad = (field, message) => sendError(res, 400, ERR.VALIDATION, message, { field })
+    const unknown = Object.keys(raw).find((k) => !ALLOWED.includes(k))
+    if (unknown) return bad(unknown, `Trường không hợp lệ: ${unknown}`)
+    if (raw.fontFamily !== undefined && !SUBTITLE_FONT_FAMILIES.includes(raw.fontFamily)) return bad('fontFamily', 'fontFamily không được hỗ trợ')
+    if (raw.bold !== undefined && typeof raw.bold !== 'boolean') return bad('bold', 'bold phải là boolean')
+    if (raw.italic !== undefined && typeof raw.italic !== 'boolean') return bad('italic', 'italic phải là boolean')
+    if (raw.fontSize !== undefined && (!Number.isInteger(Number(raw.fontSize)) || Number(raw.fontSize) < 12 || Number(raw.fontSize) > 120)) return bad('fontSize', 'fontSize phải trong 12..120')
+    const isHex = (v) => /^#[0-9a-fA-F]{6}$/.test(String(v || ''))
+    if (raw.fontColor !== undefined && !isHex(raw.fontColor)) return bad('fontColor', 'fontColor phải dạng #RRGGBB')
+    if (raw.backgroundColor !== undefined && !isHex(raw.backgroundColor)) return bad('backgroundColor', 'backgroundColor phải dạng #RRGGBB')
+    if (raw.box !== undefined) {
+      const b = raw.box
+      if (!b || typeof b !== 'object' || Array.isArray(b)) return bad('box', 'box phải là object')
+      for (const k of ['x', 'y', 'w', 'h']) {
+        const n = Number(b[k])
+        if (!Number.isFinite(n) || n < 0 || n > 1) return bad(`box.${k}`, `box.${k} phải trong 0..1`)
+      }
+      if (!(Number(b.w) > 0) || !(Number(b.h) > 0)) return bad('box', 'box.w và box.h phải > 0')
+      if (Number(b.x) + Number(b.w) > 1.0001 || Number(b.y) + Number(b.h) > 1.0001) return bad('box', 'box vượt quá khung video')
+    }
+
+    const style = normalizeSubtitleStyle(raw)
+    const nextParams = { ...parseProjectParams(project.params), subtitleStyle: style }
+    const now = new Date().toISOString()
+    await run(
+      'UPDATE projects SET params = ?, transcript_version = COALESCE(transcript_version, 0) + 1, updated_at = ? WHERE id = ?',
+      [JSON.stringify(nextParams), now, project.id]
+    )
+    const state = await getOutputState(project.id)
+    res.json({ params: nextParams, outputStale: state.outputStale, output: state.output })
+  } catch (err) {
+    console.error('Update subtitle style error:', err)
     sendError(res, 500, 'INTERNAL_ERROR', 'Internal server error')
   }
 })

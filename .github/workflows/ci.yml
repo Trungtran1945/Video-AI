@@ -30,6 +30,8 @@ jobs:
       DATABASE_URL: postgresql://video_ai_user:CI_Ephemeral_Db_Pass_9f3a7c21@localhost:5433/video_ai
       DB_HOST: localhost
       DB_PORT: 5433
+      # dockerIntegration boots compose postgres; avoid clashing with the job service on 5433
+      POSTGRES_PORT: 5434
       DB_NAME: video_ai
       DB_USER: video_ai_user
       DB_PASSWORD: CI_Ephemeral_Db_Pass_9f3a7c21
@@ -125,68 +127,6 @@ jobs:
           JWT_REFRESH_SECRET: test-refresh-secret-0123456789abcdef
           MASTER_KEY: test-master-key-0123456789abcdef
           CORS_ORIGINS: https://app.example.com
-
-  zerotts-e2e:
-    runs-on: ubuntu-latest
-    needs: lint-and-test
-    services:
-      postgres:
-        image: postgres:16-alpine
-        env:
-          POSTGRES_DB: video_ai
-          POSTGRES_USER: video_ai_user
-          POSTGRES_PASSWORD: CI_Ephemeral_Db_Pass_9f3a7c21
-        ports:
-          - 5433:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      DATABASE_URL: postgresql://video_ai_user:CI_Ephemeral_Db_Pass_9f3a7c21@localhost:5433/video_ai
-      DB_HOST: localhost
-      DB_PORT: 5433
-      DB_NAME: video_ai
-      DB_USER: video_ai_user
-      DB_PASSWORD: CI_Ephemeral_Db_Pass_9f3a7c21
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-
-      - name: Setup Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.11'
-
-      - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg libportaudio2 && ffmpeg -version
-
-      - name: Install backend dependencies
-        run: cd backend && npm ci
-
-      - name: Install ZeroTTS locked deps
-        run: pip install "onnxruntime>=1.17" "numpy>=1.26" "soundfile>=0.12" zerotts
-
-      - name: Cache ZeroTTS model (~900MB)
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache
-          key: zerotts-model-v1-${{ runner.os }}
-
-      - name: ZeroTTS E2E (service startup + readiness + test + cleanup)
-        run: cd backend && npm run test:zerotts
-        env:
-          NODE_ENV: test
-          JWT_ACCESS_SECRET: test-access-secret-0123456789abcdef
-          JWT_REFRESH_SECRET: test-refresh-secret-0123456789abcdef
-          MASTER_KEY: test-master-key-0123456789abcdef
-          RUN_ZEROTTS_INTEGRATION: '1'
 
   docker-build:
     runs-on: ubuntu-latest

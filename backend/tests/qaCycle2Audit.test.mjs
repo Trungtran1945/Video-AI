@@ -89,30 +89,29 @@ console.log('--- R1: Resumable Upload Resiliency ---')
 }
 
 // -------------------------------------------------------------
-// R2: Mobile Responsiveness (MaskEditor.jsx & VideoTimeline.jsx)
+// R2: Mobile Responsiveness (SubtitleStyleDialog.jsx & VideoTimeline.jsx)
 // -------------------------------------------------------------
 console.log('\n--- R2: Mobile Responsiveness ---')
 {
-  const maskSrc = read('frontend/src/components/MaskEditor.jsx')
+  const dlgSrc = read('frontend/src/components/SubtitleStyleDialog.jsx')
   const timelineSrc = read('frontend/src/components/timeline/VideoTimeline.jsx')
 
-  // 2.1 MaskEditor touch target min-height 36px
+  // 2.1 Subtitle dialog touch target min-height 36px
   assert(
-    maskSrc.includes('min-h-[36px]'),
-    'R2.1 MaskEditor inputs and buttons have min-h-[36px] for touch accessibility'
+    dlgSrc.includes('min-h-[36px]'),
+    'R2.1 Subtitle dialog inputs and buttons have min-h-[36px] for touch accessibility'
   )
 
-  // 2.2 MaskEditor grid 2-col on mobile, 4-col on desktop
+  // 2.2 Subtitle dialog grid 2-col on mobile, 4-col on desktop
   assert(
-    maskSrc.includes('grid grid-cols-2 sm:grid-cols-4'),
-    'R2.2 MaskEditor coordinate inputs adapt to grid-cols-2 on mobile screens'
+    dlgSrc.includes('grid grid-cols-2 sm:grid-cols-4'),
+    'R2.2 Subtitle coordinate inputs adapt to grid-cols-2 on mobile screens'
   )
 
-  // 2.3 MaskEditor resize handles hit-area 28px
+  // 2.3 Subtitle dialog resize handles hit-area 28px
   assert(
-    maskSrc.includes('className="p-2 -m-2 flex items-center justify-center"') &&
-    maskSrc.includes('Kéo để chỉnh kích thước'),
-    'R2.3 MaskEditor corner resize handles have expanded touch hit-area'
+    dlgSrc.includes('p-2 -m-2') && dlgSrc.includes('Kéo để chỉnh kích thước'),
+    'R2.3 Subtitle corner resize handles have expanded touch hit-area'
   )
 
   // 2.4 VideoTimeline touch targets min-height 36px

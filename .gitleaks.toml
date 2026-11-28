@@ -62,6 +62,8 @@ stopwords = [
     "VideoAI_Secure_Db_2026!",
     # CI-only ephemeral Postgres password in .github/workflows/ci.yml (not a real secret)
     "CI_Ephemeral_Db_Pass_9f3a7c21",
+    # Fixed password of the local-only trial stack in docker-compose.trial.yml
+    "VideoAI_Trial_Only_2026!",
     "video-ai-dev-access-secret",
     "video-ai-dev-refresh-secret",
     "dev-master-key",

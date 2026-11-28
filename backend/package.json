@@ -16,7 +16,6 @@
     "test": "node scripts/run-tests.mjs",
     "check:secrets": "node scripts/scan-secrets.mjs",
     "lint": "eslint src tests scripts --quiet",
-    "test:zerotts": "node tests/zeroTtsIntegration.test.mjs",
     "test:voicestudio": "node tests/voiceStudioProvider.test.mjs"
   },
   "dependencies": {

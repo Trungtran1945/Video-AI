@@ -201,7 +201,7 @@ npm install
 
 Tạo file `backend/.env` dựa theo mẫu `backend/.env.example`:
 
-> Lưu ý: `backend/.env.example` chỉ là mẫu rút gọn cho Whisper/ZeroTTS/rate-limit (không đủ để chạy production). Copy để chạy production dùng file mẫu đầy đủ ở root `.env.production.example` (xem §6.3).
+> Lưu ý: `backend/.env.example` chỉ là mẫu rút gọn cho Whisper/Google Cloud TTS/rate-limit (không đủ để chạy production). Copy để chạy production dùng file mẫu đầy đủ ở root `.env.production.example` (xem §6.3).
 ```env
 PORT=3001
 NODE_ENV=development
@@ -218,7 +218,8 @@ COOKIE_SECURE=false
 # Cấu hình AI Provider Keys (điền key bạn có hoặc sử dụng mock)
 GEMINI_API_KEY=your_gemini_api_key
 OPENAI_API_KEY=your_openai_api_key
-ELEVENLABS_API_KEY=your_elevenlabs_api_key
+# Google Cloud TTS (tuỳ chọn — free tier 4M ký tự/tháng, cần billing):
+GOOGLE_CLOUD_TTS_API_KEY=your_google_cloud_api_key
 
 # Tùy chọn dịch thuật Google Apps Script (nếu có)
 GOOGLE_TRANSLATE_SCRIPT_URL=
@@ -248,42 +249,26 @@ Khởi chạy backend server:
 ```bash
 npm run dev
 ```
-> `npm run dev` chạy orchestrator `scripts/dev.mjs`: tự khởi động ZeroTTS Python
-> service kèm API trong **1 terminal** (log `[ZeroTTS] ...` + `[Server] Backend running
-> at http://localhost:3001`). Không cần terminal thứ ba cho ZeroTTS.
+> `npm run dev` chạy `scripts/dev.mjs`: chỉ khởi động API trong **1 terminal**.
+> `npm start` / `node server.js` là đường production (không spawn tiến trình phụ).
 >
-> - Nếu ZeroTTS đã chạy sẵn (healthy hoặc đang tải model với `503 MODEL_NOT_READY`),
->   dev dùng chung và **không spawn trùng**; khi thoát dev cũng không kill service bên ngoài.
-> - `npm start` / `node server.js` **không** auto-start ZeroTTS (hành vi production/Docker).
-> - Backend nhận **WAV bytes** từ ZeroTTS rồi tự ghi file và convert MP3 bằng FFmpeg
->   (probe fail-closed). Không cần cấu hình `ZEROTTS_OUTPUT_ROOT` hay volume chia sẻ
->   giữa API và container `zerotts`; biến đó chỉ còn cho client legacy gửi `out_path`.
-> - FFmpeg/ffprobe bắt buộc cho bước convert MP3: kiểm tra `ffmpeg -version` và
->   `ffprobe -version` (hoặc `FFMPEG_PATH` trong `backend/.env`).
-> - Lần đầu tải model ~900MB nên TTS có thể ready sau API vài phút — API vẫn phục vụ
->   bình thường; `dub.ttsAlign` chờ model tối đa `ZEROTTS_READY_WAIT_MS` (mặc định
->   60000ms) rồi failover sang `edge_tts`. Máy 8GB RAM: giữ
->   `ZEROTTS_CONCURRENCY=1`, không nâng `THREADS`/`CONCURRENCY`.
+> Giọng đọc mặc định là **Edge TTS** (miễn phí, không cần key). Khi có
+> `GOOGLE_CLOUD_TTS_API_KEY`, **Google Cloud TTS** là failover tiếp theo
+> (free tier 4 triệu ký tự/tháng cho giọng Standard/WaveNet — cần bật billing
+> trong Google Cloud Console). ElevenLabs / OpenAI TTS đã bị gỡ khỏi luồng TTS;
+> ZeroTTS đã bị gỡ hoàn toàn (không còn Python sidecar, Docker service hay CI job).
 >
 > | Lệnh | Khi nào dùng |
 > |------|---------------|
-> | `npm run dev` | Mặc định: API + ZeroTTS tự kèm (khuyên dùng dev local) |
-> | `npm run dev:api-only` | Chỉ API (debug, hoặc đã chạy TTS riêng) |
-> | `npm run zerotts:start` | Chỉ TTS ở terminal riêng (dev sẽ dùng chung, không spawn mới) |
+> | `npm run dev` | Khởi động API (khuyên dùng dev local) |
+> | `npm run dev:api-only` | Alias tương thích — hiện cũng chỉ chạy API |
 >
-> Biến môi trường (`backend/.env.example`): `ZEROTTS_ENABLED` (production luôn
-> tắt), `ZEROTTS_AUTO_START=false` (tắt kèm), `ZEROTTS_WAIT_FOR_READY`,
-> `ZEROTTS_STARTUP_TIMEOUT_MS` (mặc định 90000), `ZEROTTS_READY_WAIT_MS`
-> (mặc định 60000), `ZEROTTS_PYTHON_BIN` (trỏ exe Python thật khi `python` mở
-> Store hoặc dùng venv/conda).
+> FFmpeg/ffprobe bắt buộc để probe audio: kiểm tra `ffmpeg -version` và
+> `ffprobe -version` (hoặc `FFMPEG_PATH` trong `backend/.env`).
 >
-> Troubleshooting TTS:
-> - `no-python`: chưa có Python 3.11+ hoặc `ZEROTTS_PYTHON_BIN` sai.
-> - `ECONNREFUSED`: ZeroTTS chưa chạy — dùng `npm run dev` thay vì `npm start`.
-> - `model-not-ready-timeout`: model tải lâu hơn `ZEROTTS_STARTUP_TIMEOUT_MS`;
->   tăng biến này hoặc chạy `npm run zerotts:start` trước.
-> - `FORBIDDEN_PATH` / `out_path outside OUTPUT_ROOT`: client cũ còn gửi `out_path`;
->   backend hiện tại dùng binary response nên không gặp lỗi này.
+> Biến môi trường TTS (`backend/.env.example`): `GOOGLE_CLOUD_TTS_API_KEY`,
+> `GOOGLE_CLOUD_TTS_VOICE` (mặc định `vi-VN-Wavenet-A`),
+> `GOOGLE_CLOUD_TTS_LANGUAGE_CODE`, `GOOGLE_CLOUD_TTS_TIMEOUT_MS`.
 >
 > Server sẽ khởi chạy tại `http://localhost:3001`. Cơ sở dữ liệu PostgreSQL sẽ tự động kiểm tra schema và nạp dữ liệu mẫu ban đầu:
 > - **Tài khoản Admin mặc định (CHỈ development/test)**: `admin@asf.local` / `admin1234` — production KHÔNG bao giờ seed credential này (thiếu `ADMIN_PASSWORD` → bỏ qua seed + warn, vẫn boot; `ADMIN_PASSWORD` yếu → fail-fast). Bootstrap admin production bằng `ADMIN_EMAIL`/`ADMIN_PASSWORD` (≥12 ký tự) — `docker-compose.yml` đã pass-through 2 biến này từ `.env`, nên muốn login lần đầu ở prod phải set trong `.env` **trước** `docker compose up -d --build`.
@@ -320,7 +305,6 @@ Dịch vụ bao gồm:
 - **`redis`**: internal Docker network only (không publish port công khai; API dùng `REDIS_HOST=redis`. Dev cần host access: `docker compose -f docker-compose.yml -f docker-compose.redis-host.yml up` — bind `127.0.0.1` only)
 - **`api`**: Cổng `3001:3001` (đã tích hợp sẵn FFmpeg trong container, kết nối `postgres` và `redis`)
 - **`web`**: Cổng `80:80` (Nginx phục vụ Frontend SPA và đóng vai trò Reverse Proxy)
-- **`zerotts`**: local TTS inference (ONNX, keyless, không expose public port; api gọi `http://zerotts:5005`). HuggingFace model cache ở volume `zerotts_models`.
 
 Truy cập ứng dụng tại `http://localhost`.
 

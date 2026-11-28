@@ -56,18 +56,18 @@ const assert = (c, m) => { if (c) console.log('PASS:', m); else { failures++; co
   assert(missing.length === 30 && missing[0] === 70, 'partial rerun computes only missing segments (70 reuse + 30 generate)')
 }
 
-// ── 2. Failover: openai_tts quota exhausted -> fallback to edge_tts ──
+// ── 2. Failover: google_cloud_tts quota exhausted -> fallback to edge_tts ──
 {
   console.log('\n--- Test: Failover with keyless provider chain ---')
   clearProviderHealthForTests()
   const candidates = [
-    { id: 'openai_tts', apiKeyId: 'openai-k1', provider: {} },
-    { id: 'openai_tts', apiKeyId: 'openai-k2', provider: {} },
-    { id: 'openai_tts', apiKeyId: 'openai-k3', provider: {} },
-    { id: 'openai_tts', apiKeyId: 'openai-k4', provider: {} },
+    { id: 'google_cloud_tts', apiKeyId: 'openai-k1', provider: {} },
+    { id: 'google_cloud_tts', apiKeyId: 'openai-k2', provider: {} },
+    { id: 'google_cloud_tts', apiKeyId: 'openai-k3', provider: {} },
+    { id: 'google_cloud_tts', apiKeyId: 'openai-k4', provider: {} },
     { id: 'edge_tts', apiKeyId: 'edge-free', provider: {} },
   ]
-  const keylessIdx = candidates.findIndex((c) => ['edge_tts', 'zerotts', 'mock', 'google_tts', 'voicestudio'].includes(c.id) || KEYLESS.has(c.id))
+  const keylessIdx = candidates.findIndex((c) => ['edge_tts', 'google_tts', 'mock', 'voicestudio'].includes(c.id) || KEYLESS.has(c.id))
   assert(keylessIdx === 4, 'edge_tts detected as keyless candidate at index 4')
   const maxAttempts = keylessIdx >= 0
     ? Math.max(candidates.length, keylessIdx + 1)
@@ -80,14 +80,14 @@ const assert = (c, m) => { if (c) console.log('PASS:', m); else { failures++; co
       { capability: 'TTS', candidates, maxAttempts },
       async (cand) => {
         calls.push(cand.apiKeyId)
-        if (cand.id === 'openai_tts') {
+        if (cand.id === 'google_cloud_tts') {
           const quotaErr = Object.assign(new Error('OpenAI quota exhausted (429)'), { status: 429 })
           throw quotaErr
         }
         return { audioPath: 'edge_output.mp3', durationSec: 2.0 }
       }
     )
-    assert(out.provider.id === 'edge_tts', 'failover successfully landed on edge_tts after 4 openai_tts quota errors')
+    assert(out.provider.id === 'edge_tts', 'failover successfully landed on edge_tts after 4 google_cloud_tts quota errors')
     assert(calls.length === 5, `all 4 openai keys failed then 5th (edge_tts) was attempted and succeeded (calls=${calls.length})`)
   })
 }
@@ -319,7 +319,7 @@ const assert = (c, m) => { if (c) console.log('PASS:', m); else { failures++; co
     })
 
     // 2. Seed predecessor jobs as success so firstRunnableStage targets dub.ttsAlign
-    for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask']) {
+    for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate']) {
       await insert('generation_jobs', { id: uuidv4(), project_id: testProjectId2, type: st, status: 'success' })
     }
     await insert('generation_jobs', { id: uuidv4(), project_id: testProjectId2, type: 'dub.ttsAlign', status: 'pending' })

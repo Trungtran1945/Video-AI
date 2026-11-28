@@ -59,7 +59,7 @@ try {
 
   // ── TEST 1: firstRunnableStage with normalizeJobStatus (AC-REN01) ──────────
   console.log('\n--- TEST 1: firstRunnableStage handles completed and success ---')
-  const order = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask', 'dub.ttsAlign', 'dub.render']
+  const order = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.ttsAlign', 'dub.render']
   const completedJobs = order.map((t) => ({ type: t, status: t === 'dub.render' ? 'pending' : 'completed' }))
   const r1 = firstRunnableStage(order, completedJobs)
   assert(r1.type === 'dub.render', `firstRunnableStage treats 'completed' as finished, picks dub.render (got: ${r1.type})`)
@@ -167,7 +167,7 @@ try {
     return { outputKey: 'outputs/new_final.mp4' }
   })
   // Run pipeline from dub.render which triggers executeStage -> clearArtifacts
-  for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask', 'dub.ttsAlign']) {
+  for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.ttsAlign']) {
     await insert('generation_jobs', { id: uuidv4(), project_id: pClearId, type: st, status: 'success' })
   }
   await insert('generation_jobs', { id: uuidv4(), project_id: pClearId, type: 'dub.render', status: 'pending' })
@@ -205,7 +205,7 @@ try {
     source_video_key: 'uploads/src_video.mp4',
     params: JSON.stringify({ enableDubbing: false, audioMode: 'ORIGINAL_ONLY' }),
   })
-  for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask', 'dub.ttsAlign', 'dub.render']) {
+  for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.ttsAlign', 'dub.render']) {
     await insert('generation_jobs', { id: uuidv4(), project_id: p4Id, type: st, status: 'success' })
   }
   await insert('transcript_segments', {
@@ -259,7 +259,7 @@ try {
     source_video_key: 'uploads/src_video.mp4',
     params: JSON.stringify({ enableDubbing: false, audioMode: 'ORIGINAL_ONLY' }),
   })
-  for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask', 'dub.ttsAlign']) {
+  for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.ttsAlign']) {
     await insert('generation_jobs', { id: uuidv4(), project_id: p5Id, type: st, status: 'success' })
   }
   // Stalled job in running state
@@ -319,7 +319,7 @@ try {
     source_video_key: 'uploads/src_video.mp4',
     params: JSON.stringify({ enableDubbing: true }),
   })
-  for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask']) {
+  for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate']) {
     await insert('generation_jobs', { id: uuidv4(), project_id: p6Id, type: st, status: 'success' })
   }
   // dub.ttsAlign has frozen snapshot at version 1

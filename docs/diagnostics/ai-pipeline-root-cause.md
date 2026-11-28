@@ -34,7 +34,7 @@ The complete pipeline executes sequentially across 7 core stages (for `TRANSLATE
 3. dub.merge       --> Overlap deduplication, boundary stitching, database persistence to transcript_segments.
 4. dub.translate   --> Multi-tier translation (LLM XML batch primary -> GT fallback -> tone restyle -> semantic QA validation gate).
 5. dub.mask        --> Video hardsub subtitle OCR/bounding box detection & mask generation (AUTO_STATIC & MANUAL).
-6. dub.ttsAlign    --> Segment synthesis with failover (ZeroTTS / EdgeTTS / OpenAI TTS), pause-expansion, native speed & tempo fitting.
+6. dub.ttsAlign    --> Segment synthesis with failover (Edge TTS / Google Cloud TTS / Google TTS), pause-expansion, native speed & tempo fitting.
 7. dub.render      --> Hardsub masking (solid/blur) -> ASS burn-in -> voice timeline overlap verification -> FFmpeg ducking/muxing.
 ```
 

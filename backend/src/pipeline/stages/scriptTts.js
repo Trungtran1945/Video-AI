@@ -32,8 +32,7 @@ function applyVoiceOverride(candidates, providerId, voiceId) {
   }
   for (const cand of candidates) {
     try {
-      if (cand.id === 'elevenlabs') cand.provider.voiceId = voiceId
-      else if (cand.id !== 'google_tts') {
+      if (cand.id !== 'google_tts') {
         cand.provider.voice = voiceId
         cand.provider.model = voiceId
       }

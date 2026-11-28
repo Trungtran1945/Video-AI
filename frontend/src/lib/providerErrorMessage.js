@@ -112,7 +112,7 @@ export function friendlyJobError(raw) {
 
   // 6. VoiceStudio local service connection & errors
   if (
-    /VOICESTUDIO|ZeroTTS/i.test(msg) &&
+    /VOICESTUDIO/i.test(msg) &&
     (/ECONNREFUSED|connect|timeout|not running|chưa chạy|không phản hồi|3900|localhost:3900/i.test(msg))
   ) {
     return 'VoiceStudio local service không phản hồi tại http://localhost:3900. Hãy kiểm tra dịch vụ VoiceStudio đang chạy và có thể truy cập được.'

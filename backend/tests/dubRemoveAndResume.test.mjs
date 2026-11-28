@@ -57,23 +57,23 @@ try {
   // ── TEST 1: stagesForProject dynamic stages (AC-DUB01, AC-DUB02) ──────────
   console.log('\n--- TEST 1: stagesForProject dynamic stages ---')
   const defaultDub = runner.stagesForProject('TRANSLATE_DUB')
-  assert(defaultDub.length === 7 && defaultDub.includes('dub.ttsAlign'), 'Default TRANSLATE_DUB has 7 stages including dub.ttsAlign')
+  assert(defaultDub.length === 6 && defaultDub.includes('dub.ttsAlign'), 'Default TRANSLATE_DUB has 6 stages including dub.ttsAlign')
 
   const dubWithEnabled = runner.stagesForProject({ mode: 'TRANSLATE_DUB', params: { enableDubbing: true } })
-  assert(dubWithEnabled.length === 7 && dubWithEnabled.includes('dub.ttsAlign'), 'enableDubbing: true has 7 stages')
+  assert(dubWithEnabled.length === 6 && dubWithEnabled.includes('dub.ttsAlign'), 'enableDubbing: true has 6 stages')
 
   const dubDisabled = runner.stagesForProject({ mode: 'TRANSLATE_DUB', params: { enableDubbing: false } })
-  assert(dubDisabled.length === 6 && !dubDisabled.includes('dub.ttsAlign'), 'enableDubbing: false has 6 stages (dub.ttsAlign excluded)')
-  assert(dubDisabled[5] === 'dub.render', 'Last stage of disabled dubbing is dub.render')
+  assert(dubDisabled.length === 5 && !dubDisabled.includes('dub.ttsAlign'), 'enableDubbing: false has 5 stages (dub.ttsAlign excluded)')
+  assert(dubDisabled[4] === 'dub.render', 'Last stage of disabled dubbing is dub.render')
 
   const dubOriginalOnly = runner.stagesForProject({ mode: 'TRANSLATE_DUB', params: { audioMode: 'ORIGINAL_ONLY' } })
-  assert(dubOriginalOnly.length === 6 && !dubOriginalOnly.includes('dub.ttsAlign'), 'audioMode: ORIGINAL_ONLY has 6 stages (dub.ttsAlign excluded)')
+  assert(dubOriginalOnly.length === 5 && !dubOriginalOnly.includes('dub.ttsAlign'), 'audioMode: ORIGINAL_ONLY has 5 stages (dub.ttsAlign excluded)')
 
   const dubDisabledStringParams = runner.stagesForProject({
     mode: 'TRANSLATE_DUB',
     params: JSON.stringify({ enableDubbing: false }),
   })
-  assert(dubDisabledStringParams.length === 6 && !dubDisabledStringParams.includes('dub.ttsAlign'), 'Stringified params enableDubbing: false parsed correctly')
+  assert(dubDisabledStringParams.length === 5 && !dubDisabledStringParams.includes('dub.ttsAlign'), 'Stringified params enableDubbing: false parsed correctly')
 
   const groupsEnabled = runner.groupedStagesForProject({ mode: 'TRANSLATE_DUB', params: { enableDubbing: true } })
   const hasTtsGroup = groupsEnabled.some((g) => g.includes('dub.ttsAlign'))
@@ -117,7 +117,7 @@ try {
   })
 
   // Create prior successful stages
-  const priorStages = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask']
+  const priorStages = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate']
   for (const st of priorStages) {
     await insert('generation_jobs', {
       id: uuidv4(),
@@ -206,7 +206,7 @@ try {
     status: 'failed',
     transcript_version: 1,
     source_video_key: 'uploads/p2_src.mp4',
-    params: JSON.stringify({ enableDubbing: true, voiceProvider: 'elevenlabs' }),
+    params: JSON.stringify({ enableDubbing: true, voiceProvider: 'google_cloud_tts' }),
   })
   for (const st of priorStages) {
     await insert('generation_jobs', {
@@ -335,7 +335,6 @@ try {
     translateRan = true
     return {}
   })
-  runner.setStageImplOverride('dub.mask', async () => ({}))
 
   const regenRes3 = await fetch(`${base}/${p3Id}/regenerate`, {
     method: 'POST',
@@ -358,7 +357,7 @@ try {
   assert(p3Final.status === 'completed', 'Midway project finished as completed')
   assert(translateRan, 'dub.translate was executed')
 
-  // ── TEST 6: Re-enable dubbing restores 7 stages (Edge Case 4) ─────────────
+  // ── TEST 6: Re-enable dubbing restores 6 stages (Edge Case 4) ─────────────
   console.log('\n--- TEST 6: Re-enabling dubbing restores dub.ttsAlign ---')
   const patchRes3 = await fetch(`${base}/${p3Id}/dubbing`, {
     method: 'PATCH',
@@ -371,7 +370,7 @@ try {
   assert(patchRes3.status === 200, 'PATCH /dubbing with enableDubbing: true returns 200')
   const p3Restored = await queryOne('SELECT params FROM projects WHERE id = ?', [p3Id])
   const restoredStages = runner.stagesForProject({ mode: 'TRANSLATE_DUB', params: p3Restored.params })
-  assert(restoredStages.length === 7 && restoredStages.includes('dub.ttsAlign'), '7 stages restored after re-enabling dubbing')
+  assert(restoredStages.length === 6 && restoredStages.includes('dub.ttsAlign'), '6 stages restored after re-enabling dubbing')
 
 } catch (err) {
   console.error('Test error:', err)

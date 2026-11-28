@@ -46,20 +46,20 @@ When designing and developing frontend interfaces:
 - **Modes:** SUMMARY, TRANSLATE_DUB, SCRIPT_TO_VIDEO, MEDIA_COMPOSER (target spec in `Video_AI_docs/docs/`, legacy STYLE_EDIT code being removed). 13 translation style presets via `GET /style-presets`. Resumable TUS-like upload (`POST /uploads/init`, `PUT /uploads/:id/chunk`, `POST /uploads/:id/complete`), SSE `GET /projects/:id/events`, storage served at `/storage/<key>`.
 - **Pipeline stages** (`backend/src/pipeline/stages/`, canonical order in `backend/src/pipeline/runner.js`):
   - `SUMMARY`: `summary.transcribe → summary.sceneDetect → summary.analyze → summary.script → summary.align → summary.tts → summary.subtitle → summary.render`
-  - `TRANSLATE_DUB`: `dub.ingest → dub.stt → dub.merge → dub.translate → dub.mask → dub.ttsAlign → dub.render` (`dub.ttsAlign` skipped when dubbing disabled or `audioMode=ORIGINAL_ONLY`)
+  - `TRANSLATE_DUB`: `dub.ingest → dub.stt → dub.merge → dub.translate → dub.ttsAlign → dub.render` (`dub.ttsAlign` skipped when dubbing disabled or `audioMode=ORIGINAL_ONLY`)
   - `SCRIPT_TO_VIDEO`: `script.ingest → script.analyze → script.tts → script.image → script.align → script.subtitle → script.render`
   - `MEDIA_COMPOSER`: `composer.ingest → composer.prepare → composer.render`
 - **Workers/queue:** BullMQ + Redis (`src/queue/`). `docker-compose.yml` services: `redis` (6379), `api` (3001), `worker` (profile `scale`), `web` (80). Redis NOT guaranteed running locally — probe via `npm run check:redis` or `/health`, never assume.
 - **Database:** Pure PostgreSQL 16+ (`pg.Pool`) via `DATABASE_URL=postgresql://...` (`.env`/compose). SQLite (`sql.js`) is completely removed (no SQLite fallback, no SQLite in tests or runtime). Schema in `src/db/postgresSchema.sql`, migrations tracked via `schema_migrations`, seeds in `src/db/seed.js`.
 - **FFmpeg:** via `src/media/ffmpeg.js` (+ `FFMPEG_PATH` in `backend/.env`). Probe `ffmpeg -version` / `ffprobe -version` (9.0.1-full_build confirmed 2026-10-28) — never assume; mark checks SKIP/BLOCKED if missing.
-- **AI services:** keys via env (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `ELEVENLABS_API_KEY`); SMTP/quota vars in `docker-compose.yml`. Secrets: UNKNOWN values, never log.
+- **AI services:** keys via env (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_CLOUD_TTS_API_KEY`); SMTP/quota vars in `docker-compose.yml`. Secrets: UNKNOWN values, never log.
 - **Docker:** `docker/api.Dockerfile`, `docker/web.Dockerfile`, `docker-compose.yml` as above.
 - **Existing agent/config (do not break):** `.opencode/plans/`, `.agents/plugins/` (playwright), `.agents/skills/` (10), `.cursor/agents/` (4 impeccable) + `hooks.json` + `mcp.json`, `.mcp.json` (playwright). Merge safely, never delete.
 
 ## Environment Rules
 
 - Backend first (`cd backend; npm run dev`), then frontend (`cd frontend; npm run dev`).
-- `npm run dev` auto-starts the local ZeroTTS Python sidecar (dev only); `npm start` / `node server.js` must never spawn Python. ZeroTTS returns WAV bytes and the backend converts to MP3 locally, so FFmpeg/ffprobe must be probed (`ffmpeg -version`, `ffprobe -version`) — never assume conversion works.
+- `npm run dev` starts the API only — no TTS Python sidecar (ZeroTTS was removed). Default TTS is `edge_tts` (free, keyless); `google_cloud_tts` is the failover when `GOOGLE_CLOUD_TTS_API_KEY` is configured (4M chars/month free tier on Standard/WaveNet voices). ElevenLabs and OpenAI TTS are disabled for TTS. FFmpeg/ffprobe must still be probed (`ffmpeg -version`, `ffprobe -version`) — never assume audio probing works.
 - Never commit `.env` (root `.gitignore` covers `.env`, `node_modules/`, `dist/`, `backend/data.db`, `backend/storage/`, `*.log`).
 - Never log secrets, API keys, tokens. Pipeline logs are redacted.
 - FFmpeg/Redis/DB availability: probe, don't assume. Record actual versions in test reports.

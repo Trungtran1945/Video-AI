@@ -32,7 +32,6 @@ export const STATUS_LABELS = {
     'dub.stt': { label: 'Nhận dạng giọng nói', icon: 'Mic' },
     'dub.merge': { label: 'Gộp & làm sạch transcript', icon: 'Combine' },
     'dub.translate': { label: 'Dịch theo phong cách', icon: 'Languages' },
-    'dub.mask': { label: 'Che chữ gốc tự động', icon: 'ScanText' },
     'dub.ttsAlign': { label: 'Lồng tiếng & khớp thời gian', icon: 'AudioLines' },
     'dub.render': { label: 'Xuất video & phụ đề', icon: 'Video' },
     // SCRIPT_TO_VIDEO pipeline
@@ -73,7 +72,7 @@ export const STATUS_LABELS = {
 
   export const STAGE_ORDER = [
     ...['summary.transcribe', 'summary.sceneDetect', 'summary.analyze', 'summary.script', 'summary.align', 'summary.tts', 'summary.subtitle', 'summary.render'],
-    ...['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask', 'dub.ttsAlign', 'dub.render'],
+    ...['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.ttsAlign', 'dub.render'],
     ...SCRIPT_STAGES,
     ...COMPOSER_STAGES,
   ];
@@ -92,7 +91,7 @@ export const STATUS_LABELS = {
     translate_dub: 'Dịch & Lồng tiếng',
   };
 
-  export const DUB_STAGES = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask', 'dub.ttsAlign', 'dub.render'];
+  export const DUB_STAGES = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.ttsAlign', 'dub.render'];
 
 
 
@@ -149,16 +148,15 @@ export const STATUS_LABELS = {
   export const VOICE_PROVIDER_LABELS = {
     voicestudio: 'VoiceStudio (Local)',
     edge_tts: 'Edge TTS (Miễn phí)',
-    elevenlabs: 'ElevenLabs',
+    google_cloud_tts: 'Google Cloud TTS (4M/tháng)',
     google_tts: 'Google TTS',
     azure_speech: 'Azure Speech',
-    openai_tts: 'OpenAI TTS',
   };
   
   export const LLM_PROVIDERS = ['gemini', 'openai', 'anthropic', 'huggingface'];
   export const IMAGE_PROVIDERS = ['flux', 'stable_diffusion', 'google_image', 'huggingface_inference'];
   export const VIDEO_PROVIDERS = ['kling', 'hailuo', 'pixverse', 'runway', 'luma'];
-  export const VOICE_PROVIDERS = ['voicestudio', 'edge_tts', 'elevenlabs', 'google_tts', 'azure_speech', 'openai_tts'];
+  export const VOICE_PROVIDERS = ['voicestudio', 'edge_tts', 'google_cloud_tts', 'google_tts', 'azure_speech'];
   export const SUBTITLE_PROVIDERS = ['whisper', 'openai_whisper', 'faster_whisper'];
   
   // Canonical project statuses: pending/queued/running/completed/failed/cancelled.

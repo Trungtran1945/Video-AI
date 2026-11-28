@@ -38,7 +38,7 @@ for (const file of [
 for (const file of [
   { name: 'attack.html', size: 1024, type: 'text/html' },
   { name: 'movie.avi', size: 1024, type: 'video/x-msvideo' },
-  { name: 'movie.mp4', size: 3 * 1024 * 1024 * 1024, type: 'video/mp4' },
+  { name: 'movie.mp4', size: 5 * 1024 * 1024 * 1024, type: 'video/mp4' },
 ]) {
   let rejected = false
   try { validateVideoFileSelection(file) } catch (_) { rejected = true }

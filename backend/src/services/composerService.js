@@ -133,34 +133,41 @@ export async function ensureDefaultTracks(projectId) {
   return tracks.map(formatTrack)
 }
 
-export async function saveUploadedAsset({ projectId, userId, file, kind = 'image', orderIndex = 0 }) {
-  if (!file) throw new Error('File upload is required')
+export async function saveUploadedAsset({ projectId, userId, file, sourcePath = null, name = null, mimeType: providedMime = null, kind = 'image', orderIndex = 0 }) {
+  if (!file && !sourcePath) throw new Error('File upload is required')
   const assetId = uuidv4()
   const pDir = projectDir(projectId)
   const assetsDir = ensureDir(path.join(pDir, 'assets'))
+  const effectiveMime = file?.mimetype || providedMime || ''
+  const originalCandidate = file?.originalname || file?.name || name || ''
 
-  let ext = path.extname(file.originalname || file.name || '').toLowerCase()
+  let ext = path.extname(originalCandidate).toLowerCase()
+  if (!ALLOWED_MEDIA_EXTENSIONS.has(ext) && sourcePath) ext = path.extname(sourcePath).toLowerCase()
   if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
-    if (file.mimetype?.startsWith('image/')) {
-      ext = file.mimetype === 'image/png' ? '.png' : file.mimetype === 'image/webp' ? '.webp' : file.mimetype === 'image/gif' ? '.gif' : '.jpg'
-    } else if (file.mimetype?.startsWith('audio/')) {
-      ext = file.mimetype === 'audio/wav' ? '.wav' : file.mimetype === 'audio/ogg' ? '.ogg' : file.mimetype === 'audio/flac' ? '.flac' : '.mp3'
-    } else if (file.mimetype?.startsWith('video/')) {
-      ext = file.mimetype === 'video/webm' ? '.webm' : file.mimetype === 'video/quicktime' ? '.mov' : '.mp4'
+    if (effectiveMime?.startsWith('image/')) {
+      ext = effectiveMime === 'image/png' ? '.png' : effectiveMime === 'image/webp' ? '.webp' : effectiveMime === 'image/gif' ? '.gif' : '.jpg'
+    } else if (effectiveMime?.startsWith('audio/')) {
+      ext = effectiveMime === 'audio/wav' ? '.wav' : effectiveMime === 'audio/ogg' ? '.ogg' : effectiveMime === 'audio/flac' ? '.flac' : '.mp3'
+    } else if (effectiveMime?.startsWith('video/')) {
+      ext = effectiveMime === 'video/webm' ? '.webm' : effectiveMime === 'video/quicktime' ? '.mov' : '.mp4'
     } else {
       ext = '.png'
     }
   }
   const safeFilename = `${assetId}${ext}`
-  const targetAbsPath = path.join(assetsDir, safeFilename)
 
-  if (file.path && fs.existsSync(file.path)) {
-    fs.copyFileSync(file.path, targetAbsPath)
-    try { fs.unlinkSync(file.path) } catch (_) {}
-  } else if (file.buffer) {
-    fs.writeFileSync(targetAbsPath, file.buffer)
-  } else {
-    throw new Error('No valid file source to save')
+  // Resumable (TUS) files already live in storage/uploads — register them in place
+  // instead of copying a multi-GB background video a second time.
+  const targetAbsPath = sourcePath && fs.existsSync(sourcePath) ? sourcePath : path.join(assetsDir, safeFilename)
+  if (!sourcePath || !fs.existsSync(sourcePath)) {
+    if (file?.path && fs.existsSync(file.path)) {
+      fs.copyFileSync(file.path, targetAbsPath)
+      try { fs.unlinkSync(file.path) } catch (_) {}
+    } else if (file?.buffer) {
+      fs.writeFileSync(targetAbsPath, file.buffer)
+    } else {
+      throw new Error('No valid file source to save')
+    }
   }
 
   const storageKey = toStorageKey(targetAbsPath)
@@ -186,9 +193,9 @@ export async function saveUploadedAsset({ projectId, userId, file, kind = 'image
     }
   } catch (_) {}
 
-  const isVideo = file.mimetype?.startsWith('video/') || ['.mp4', '.mov', '.webm', '.avi', '.mkv'].includes(ext)
-  const isAudio = file.mimetype?.startsWith('audio/') || ['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac'].includes(ext)
-  const isImage = file.mimetype?.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp'].includes(ext)
+  const isVideo = effectiveMime?.startsWith('video/') || ['.mp4', '.mov', '.webm', '.avi', '.mkv'].includes(ext)
+  const isAudio = effectiveMime?.startsWith('audio/') || ['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac'].includes(ext)
+  const isImage = effectiveMime?.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp'].includes(ext)
 
   let assetKind = kind
   if (assetKind === 'all' || !assetKind) {
@@ -204,7 +211,7 @@ export async function saveUploadedAsset({ projectId, userId, file, kind = 'image
   }
 
   // Generate thumbnail for images and videos with timeout & safe fallback
-  if (isImage && ext !== '.svg' && file.mimetype !== 'image/svg+xml') {
+  if (isImage && ext !== '.svg' && effectiveMime !== 'image/svg+xml') {
     try {
       const thumbFilename = `${assetId}_thumb.jpg`
       const thumbAbsPath = path.join(assetsDir, thumbFilename)
@@ -242,9 +249,9 @@ export async function saveUploadedAsset({ projectId, userId, file, kind = 'image
     }
   }
 
-  const byteSize = fs.existsSync(targetAbsPath) ? fs.statSync(targetAbsPath).size : (file.size || 0)
-  const mimeType = file.mimetype || (isImage ? 'image/jpeg' : isVideo ? 'video/mp4' : isAudio ? 'audio/mpeg' : 'application/octet-stream')
-  const originalName = file.originalname || file.name || safeFilename
+  const byteSize = fs.existsSync(targetAbsPath) ? fs.statSync(targetAbsPath).size : (file?.size || 0)
+  const mimeType = effectiveMime || (isImage ? 'image/jpeg' : isVideo ? 'video/mp4' : isAudio ? 'audio/mpeg' : 'application/octet-stream')
+  const originalName = file?.originalname || file?.name || name || safeFilename
 
   await insert('assets', {
     id: assetId,
@@ -667,7 +674,6 @@ export async function autoArrangeTimeline({ projectId, options = {}, ...rest }) 
   const imgTrack = trackMap.get('image')
   const voiceTrack = trackMap.get('voiceover')
   const musicTrack = trackMap.get('music')
-  const textTrack = trackMap.get('text')
 
   let assets = []
   try {
@@ -760,8 +766,6 @@ export async function autoArrangeTimeline({ projectId, options = {}, ...rest }) 
   const defaultImgDur = Math.max(1, Number(opts.imageDurationSec) || 4)
   let totalDuration = 0
   const imgClips = []
-  const textClips = []
-
   if (visualAssets.length > 0) {
     const itemDuration = totalVoiceSec > 0 ? (totalVoiceSec / visualAssets.length) : defaultImgDur
     totalDuration = totalVoiceSec > 0 ? totalVoiceSec : (visualAssets.length * itemDuration)
@@ -771,6 +775,9 @@ export async function autoArrangeTimeline({ projectId, options = {}, ...rest }) 
       const isVideoItem = item.kind === 'video'
       const startAt = Math.round(i * itemDuration * 100) / 100
       const dur = Math.round(itemDuration * 100) / 100
+      // Chữ OCR/dịch của ảnh trở thành nội dung thuyết minh của chính ảnh đó
+      // (không tạo clip chữ overlay — tính năng này đã bị bỏ).
+      const textContent = (item.translation_text || item.ocr_text || '').trim()
 
       imgClips.push({
         id: uuidv4(),
@@ -784,34 +791,9 @@ export async function autoArrangeTimeline({ projectId, options = {}, ...rest }) 
         out_sec: dur,
         speed: 1.0,
         volume: 1.0,
-        text_content: null,
+        text_content: textContent || null,
         meta: JSON.stringify({ name: item.name }),
       })
-
-      // If item has OCR or translated text, create a matching text overlay
-      const textOverlay = (item.translation_text || item.ocr_text || '').trim()
-      if (textOverlay) {
-        textClips.push({
-          id: uuidv4(),
-          project_id: projectId,
-          track_id: textTrack?.id,
-          clip_type: 'text',
-          asset_id: item.id,
-          order_index: i,
-          start_at_sec: startAt,
-          in_sec: 0,
-          out_sec: dur,
-          speed: 1.0,
-          volume: 1.0,
-          text_content: textOverlay,
-          style_json: JSON.stringify({
-            fontSize: 28,
-            color: '#FFFFFF',
-            bg: 'rgba(0,0,0,0.6)',
-            position: 'bottom',
-          }),
-        })
-      }
     }
   } else {
     totalDuration = totalVoiceSec > 0 ? totalVoiceSec : 10
@@ -863,7 +845,7 @@ export async function autoArrangeTimeline({ projectId, options = {}, ...rest }) 
     })
   }
 
-  const allClips = [...bgClips, ...imgClips, ...voiceClips, ...musicClips, ...textClips]
+  const allClips = [...bgClips, ...imgClips, ...voiceClips, ...musicClips]
 
   // Persist transactionally
   await withTransaction(async (tx) => {

@@ -8,12 +8,11 @@ import {
   Mic,
   Music,
   Volume2,
-  Type,
   Upload,
   Trash2,
-  ScanText,
   Plus,
   Loader2,
+  Settings2,
   FileAudio,
   Sparkles,
   ArrowUp,
@@ -24,8 +23,8 @@ import {
   X,
 } from 'lucide-react';
 import { projectsApi } from '@/api/projects';
+import { uploadApi } from '@/api/upload';
 import { resolveStorageUrl, getMediaThumbnailUrl, isMediaVideo, isMediaAudio } from '@/lib/apiBase';
-import OcrTranslateModal from './OcrTranslateModal';
 import TtsModal from './TtsModal';
 
 const TABS = [
@@ -35,8 +34,6 @@ const TABS = [
   { id: 'image', label: 'Hình ảnh', icon: ImageIcon },
   { id: 'voiceover', label: 'Giọng đọc', icon: Mic },
   { id: 'music', label: 'Nhạc nền', icon: Music },
-  { id: 'sfx', label: 'Hiệu ứng (SFX)', icon: Volume2 },
-  { id: 'text', label: 'Chữ overlay', icon: Type },
 ];
 
 export default function MediaLibrary({
@@ -45,11 +42,11 @@ export default function MediaLibrary({
   onRefresh,
   onAddClipToTimeline,
   onSetBackground,
+  onEditAsset,
 }) {
   const [activeTab, setActiveTab] = useState('all');
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
-  const [ocrModalAsset, setOcrModalAsset] = useState(null);
   const [showTtsModal, setShowTtsModal] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [errorMessage, setErrorMessage] = useState(null);
@@ -70,8 +67,6 @@ export default function MediaLibrary({
     if (activeTab === 'image') return a.kind === 'image';
     if (activeTab === 'voiceover') return a.kind === 'voiceover';
     if (activeTab === 'music') return a.kind === 'music' || a.kind === 'bgm';
-    if (activeTab === 'sfx') return a.kind === 'sfx';
-    if (activeTab === 'text') return a.ocrText || a.translationText || a.kind === 'text';
     return true;
   });
 
@@ -82,8 +77,6 @@ export default function MediaLibrary({
     if (tabId === 'image') return safeAssets.filter((a) => a.kind === 'image').length;
     if (tabId === 'voiceover') return safeAssets.filter((a) => a.kind === 'voiceover').length;
     if (tabId === 'music') return safeAssets.filter((a) => a.kind === 'music' || a.kind === 'bgm').length;
-    if (tabId === 'sfx') return safeAssets.filter((a) => a.kind === 'sfx').length;
-    if (tabId === 'text') return safeAssets.filter((a) => a.ocrText || a.translationText || a.kind === 'text').length;
     return 0;
   };
 
@@ -91,14 +84,18 @@ export default function MediaLibrary({
     if (activeTab === 'image') return 'image/*';
     if (activeTab === 'background') return 'image/*,video/*';
     if (activeTab === 'video') return 'video/*';
-    if (activeTab === 'voiceover' || activeTab === 'music' || activeTab === 'sfx') return 'audio/*';
+    if (activeTab === 'voiceover' || activeTab === 'music') return 'audio/*';
     if (activeTab === 'all') return 'image/*,video/*,audio/*';
     return '*/*';
   };
 
-  const MAX_FILE_SIZE = 500 * 1024 * 1024; // 500MB
-  const MAX_BATCH_SIZE = 1024 * 1024 * 1024; // 1GB
+  const MAX_FILE_SIZE = 4 * 1024 * 1024 * 1024; // 4GB — video nền ~3GB
+  const MAX_BATCH_SIZE = 4 * 1024 * 1024 * 1024;
   const MAX_FILES = 50;
+  // File lớn đi qua resumable TUS (có resume, không giới hạn multipart 500MB của backend).
+  const RESUMABLE_THRESHOLD = 50 * 1024 * 1024;
+  const isLargeVideo = (f) =>
+    Boolean(f) && f.size > RESUMABLE_THRESHOLD && /\.(mp4|m4v|mov|mkv|webm)$/i.test(f.name || '');
 
   const uploadFiles = async (files) => {
     if (!files || !files.length) return;
@@ -108,12 +105,12 @@ export default function MediaLibrary({
     }
     const oversized = files.find((f) => f.size > MAX_FILE_SIZE);
     if (oversized) {
-      setErrorMessage(`Tệp "${oversized.name}" vượt quá dung lượng tối đa 500MB`);
+      setErrorMessage(`Tệp "${oversized.name}" vượt quá dung lượng tối đa 4GB`);
       return;
     }
     const totalSize = files.reduce((acc, f) => acc + (f.size || 0), 0);
     if (totalSize > MAX_BATCH_SIZE) {
-      setErrorMessage('Tổng dung lượng các tệp vượt quá giới hạn 1GB trong một lần tải');
+      setErrorMessage('Tổng dung lượng các tệp vượt quá giới hạn 4GB trong một lần tải');
       return;
     }
     setErrorMessage(null);
@@ -122,24 +119,60 @@ export default function MediaLibrary({
     setUploadProgress(0);
     setUploading(true);
     try {
-      const fd = new FormData();
       let uploadKind = activeTab;
-      if (activeTab === 'text') {
-        uploadKind = 'image';
-      } else if (activeTab === 'all') {
-        uploadKind = 'all';
+      if (activeTab === 'all') uploadKind = 'all';
+
+      const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0) || 1;
+      const smallTotal = files
+        .filter((f) => !isLargeVideo(f))
+        .reduce((acc, f) => acc + (f.size || 0), 0) || 1;
+      let loadedBytes = 0;
+      const fileProgress = new Map();
+      const reportBytes = (delta) => {
+        loadedBytes += delta;
+        setUploadProgress(Math.min(99, Math.round((loadedBytes / totalBytes) * 100)));
+      };
+
+      for (const file of files.filter(isLargeVideo)) {
+        const uploaded = await uploadApi.upload(file, {
+          signal: abortCtrl.signal,
+          onProgress: (pct) => {
+            const prev = fileProgress.get(file) || 0;
+            const next = Math.max(prev, Math.min(100, Number(pct) || 0));
+            if (next > prev) reportBytes(((next - prev) / 100) * file.size);
+            fileProgress.set(file, next);
+          },
+        });
+        const storageKey = uploaded?.key || uploaded?.storageKey || uploaded?.storage_key;
+        if (!storageKey) throw new Error('Máy chủ không trả về storageKey sau khi tải lên');
+        await projectsApi.registerUploadedAsset(
+          projectId,
+          {
+            storageKey,
+            name: file.name,
+            mimeType: file.type || undefined,
+            kind: uploadKind === 'all' ? 'video' : uploadKind,
+          },
+          { signal: abortCtrl.signal },
+        );
       }
-      fd.append('kind', uploadKind);
-      files.forEach((f) => fd.append('files', f));
-      await projectsApi.uploadAssets(projectId, fd, {
-        signal: abortCtrl.signal,
-        onUploadProgress: (progressEvent) => {
-          if (progressEvent.total) {
-            const pct = Math.round((progressEvent.loaded / progressEvent.total) * 100);
-            setUploadProgress(pct);
-          }
-        },
-      });
+
+      const smallFiles = files.filter((f) => !isLargeVideo(f));
+      if (smallFiles.length > 0) {
+        const fd = new FormData();
+        fd.append('kind', uploadKind);
+        smallFiles.forEach((f) => fd.append('files', f));
+        await projectsApi.uploadAssets(projectId, fd, {
+          signal: abortCtrl.signal,
+          onUploadProgress: (event) => {
+            if (event.total) {
+              const pct = Math.min(100, event.loaded / event.total);
+              setUploadProgress(Math.min(99, Math.round(((loadedBytes + pct * smallTotal) / totalBytes) * 100)));
+            }
+          },
+        });
+      }
+      setUploadProgress(100);
       onRefresh?.();
     } catch (err) {
       if (
@@ -287,18 +320,6 @@ export default function MediaLibrary({
     };
   }, []);
 
-  const handleOcrOverlayAdded = ({ assetId, text, style }) => {
-    onAddClipToTimeline?.({
-      trackType: 'text',
-      assetId,
-      textContent: text,
-      content: text,
-      duration: 4,
-      style: style || { fontSize: 28, color: '#FFFFFF', bg: 'rgba(0,0,0,0.65)', position: 'bottom' },
-    });
-    onRefresh?.();
-  };
-
   const handleTtsVoiceoverAdded = (ttsRes) => {
     onAddClipToTimeline?.({
       trackType: 'voiceover',
@@ -379,23 +400,21 @@ export default function MediaLibrary({
           className="hidden"
         />
 
-        {activeTab !== 'text' && (
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => fileInputRef.current?.click()}
-            className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-dashed border-border hover:border-primary/50 bg-background hover:bg-muted text-xs font-semibold text-foreground transition disabled:opacity-50 cursor-pointer shadow-2xs"
-          >
-            {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" /> : <Upload className="w-3.5 h-3.5 text-primary" />}
-            <span>
-              {uploading
-                ? `Đang tải lên (${uploadProgress}%)...`
-                : activeTab === 'all'
-                ? 'Thêm tài nguyên'
-                : `Thêm ${TABS.find((t) => t.id === activeTab)?.label}`}
-            </span>
-          </button>
-        )}
+        <button
+          type="button"
+          disabled={uploading}
+          onClick={() => fileInputRef.current?.click()}
+          className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-dashed border-border hover:border-primary/50 bg-background hover:bg-muted text-xs font-semibold text-foreground transition disabled:opacity-50 cursor-pointer shadow-2xs"
+        >
+          {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" /> : <Upload className="w-3.5 h-3.5 text-primary" />}
+          <span>
+            {uploading
+              ? `Đang tải lên (${uploadProgress}%)...`
+              : activeTab === 'all'
+              ? 'Thêm tài nguyên'
+              : `Thêm ${TABS.find((t) => t.id === activeTab)?.label}`}
+          </span>
+        </button>
 
         {(activeTab === 'voiceover' || activeTab === 'all') && (
           <button
@@ -460,17 +479,15 @@ export default function MediaLibrary({
             <p className="text-xs opacity-75 mt-1 max-w-[220px]">
               Kéo thả tệp vào đây hoặc nhấn thêm để bắt đầu biên tập trên dòng thời gian
             </p>
-            {activeTab !== 'text' && (
-              <button
-                type="button"
-                disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
-                className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition shadow-xs cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Thêm tài nguyên</span>
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition shadow-xs cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Thêm tài nguyên</span>
+            </button>
           </div>
         ) : (
           filteredAssets.map((asset, index) => {
@@ -599,17 +616,6 @@ export default function MediaLibrary({
                     </div>
                   )}
 
-                  {asset.kind === 'image' && (
-                    <button
-                      type="button"
-                      title="OCR & Dịch chữ trên ảnh"
-                      onClick={() => setOcrModalAsset(asset)}
-                      className="p-1.5 rounded-lg border border-border bg-background hover:bg-muted text-foreground transition cursor-pointer"
-                    >
-                      <ScanText className="w-3.5 h-3.5 text-primary" />
-                    </button>
-                  )}
-
                   {(isBgAsset || isVideoAsset || asset.kind === 'image') && onSetBackground && (
                     <button
                       type="button"
@@ -618,6 +624,20 @@ export default function MediaLibrary({
                       className="p-1.5 rounded-lg border border-purple-500/30 bg-purple-500/10 hover:bg-purple-500/20 text-purple-600 dark:text-purple-400 transition cursor-pointer"
                     >
                       <Layers className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  {onEditAsset && (
+                    <button
+                      type="button"
+                      title={asset.kind === 'image'
+                        ? 'Cài đặt riêng ảnh này (chữ, giọng đọc, thời gian, âm thanh)'
+                        : 'Cài đặt riêng tài nguyên này'}
+                      aria-label="Cài đặt riêng tài nguyên này"
+                      onClick={() => onEditAsset(asset)}
+                      className="p-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 transition cursor-pointer"
+                    >
+                      <Settings2 className="w-3.5 h-3.5" />
                     </button>
                   )}
 
@@ -656,17 +676,6 @@ export default function MediaLibrary({
           })
         )}
       </div>
-
-      {/* OCR & Translation Modal */}
-      {ocrModalAsset && (
-        <OcrTranslateModal
-          isOpen={!!ocrModalAsset}
-          onClose={() => setOcrModalAsset(null)}
-          asset={ocrModalAsset}
-          projectId={projectId}
-          onAddOverlay={handleOcrOverlayAdded}
-        />
-      )}
 
       {/* TTS Modal */}
       {showTtsModal && (

@@ -10,7 +10,8 @@ import { assertVideoFile, MediaValidationError, validateVideoMetadata } from './
 import { storageService } from './storage/index.js'
 
 export const CHUNK_SIZE = 8 * 1024 * 1024
-export const MAX_SIZE = 2 * 1024 * 1024 * 1024
+// Hỗ trợ video nền Media Composer dung lượng lớn (~3GB). Giữ chunk 8MB để cơ chế resume không đổi.
+export const MAX_SIZE = 4 * 1024 * 1024 * 1024
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const STORAGE_KEY_RE = /^uploads\/([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(mp4|m4v|mov|mkv|webm))$/i
@@ -376,7 +377,7 @@ export function createResumableUploadService({
         throw new UploadServiceError(400, 'INVALID_UPLOAD_SIZE', 'size must be a positive safe integer', { field: 'size' })
       }
       if (size > MAX_SIZE) {
-        throw new UploadServiceError(413, 'PAYLOAD_TOO_LARGE', 'File exceeds the 2GB resumable upload limit')
+        throw new UploadServiceError(413, 'PAYLOAD_TOO_LARGE', 'File exceeds the 4GB resumable upload limit')
       }
       if (typeof filename !== 'string' || !filename.trim()) {
         throw new UploadServiceError(400, 'VALIDATION', 'filename is required', { field: 'filename' })

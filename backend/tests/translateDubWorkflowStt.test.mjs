@@ -17,6 +17,7 @@ const { run, query, queryOne } = await import('../src/db/query.js')
 const { stagesForProject, STAGES } = await import('../src/pipeline/runner.js')
 const { default: dubMerge, validateForRender } = await import('../src/pipeline/stages/dubMerge.js')
 const { buildAss } = await import('../src/pipeline/stages/dubRender.js')
+const { DEFAULT_SUBTITLE_STYLE } = await import('../src/lib/subtitleStyle.js')
 const { validateNoOverlap } = await import('../src/pipeline/forcedAlignService.js')
 const { getProvider } = await import('../src/providers/registry.js')
 
@@ -53,11 +54,11 @@ await run(
 // ── Test 1: STT is always selected in pipeline graph ──
 const stages = stagesForProject({ mode: 'TRANSLATE_DUB', params: '{}' })
 assert(
-  JSON.stringify(stages) === JSON.stringify(['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask', 'dub.ttsAlign', 'dub.render']),
+  JSON.stringify(stages) === JSON.stringify(['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.ttsAlign', 'dub.render']),
   'stagesForProject returns STT-only pipeline'
 )
 assert(!stages.includes('dub.ocr'), 'stages does not include dub.ocr')
-assert(stages.indexOf('dub.mask') === stages.indexOf('dub.translate') + 1, 'dub.mask ngay sau dub.translate')
+assert(!stages.includes('dub.mask'), 'pipeline không còn stage che chữ')
 
 // ── Test 2: ASR provider abstraction ──
 const asrProvider = await getProvider(userId, 'asr')
@@ -130,14 +131,13 @@ assert(renderValidation.valid === true, `validateForRender passes with complete 
 
 // ── Test 8: Subtitle rendering produces deterministic bottom layout without OCR regions ──
 const translatedSegs = await query('SELECT * FROM transcript_segments WHERE project_id = ? ORDER BY index_num ASC', [pid])
-const assFile = buildAss(tmpDir, translatedSegs, [], {
+const assFile = buildAss(tmpDir, translatedSegs, DEFAULT_SUBTITLE_STYLE, {
   width: 1920,
   height: 1080,
   title: 'Render Test',
-  subPosition: 'bottom',
 })
 const assContent = fs.readFileSync(assFile, 'utf8')
-assert(assContent.includes('\\an2\\pos(960,972)'), 'ASS positions subtitles at bottom center for 1080p')
+assert(assContent.includes('\\pos(960,972)\\an5'), 'ASS positions subtitles at the style box centre for 1080p')
 assert(assContent.includes('Chào mừng bạn đến với nhiệm vụ.'), 'ASS includes translated segment 1')
 assert(assContent.includes('Chúng ta cần phải di chuyển nhanh.'), 'ASS includes translated segment 2')
 

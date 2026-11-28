@@ -99,7 +99,7 @@ try {
     status: 'queued',
     params: '{}',
   })
-  const dubStages = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask', 'dub.ttsAlign', 'dub.render']
+  const dubStages = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.ttsAlign', 'dub.render']
   for (const st of dubStages) {
     await insert('generation_jobs', {
       id: uuidv4(),
@@ -213,7 +213,7 @@ try {
     transcript_version: 1,
     params: '{}',
   })
-  const completedStages = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask', 'dub.ttsAlign']
+  const completedStages = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.ttsAlign']
   for (const st of completedStages) {
     await insert('generation_jobs', {
       id: uuidv4(),
@@ -314,7 +314,7 @@ try {
     transcript_version: 1,
     params: '{}',
   })
-  const prevStages = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask']
+  const prevStages = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate']
   for (const st of prevStages) {
     await insert('generation_jobs', {
       id: uuidv4(),

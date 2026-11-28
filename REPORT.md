@@ -195,7 +195,7 @@ Dựa trên phân tích mã nguồn đối chiếu giữa cấu hình Axios Clie
 ## 6. DỊCH VỤ NGOÀI & CƠ CHẾ DỰ PHÒNG (EXTERNAL SERVICES & RESILIENCE)
 - **FFmpeg / FFprobe:** Luôn kiểm tra tính sẵn sàng qua `ffmpegAvailable()`; 100% câu lệnh gọi FFmpeg đều có cờ `-y` ghi đè, loại bỏ hoàn toàn nguy cơ treo tiến trình do stdin prompt.
 - **Redis & BullMQ:** Khi Redis ngắt kết nối (ECONNREFUSED), hệ thống chuyển sang chế độ suy giảm êm đẹp (Graceful Degradation), không crash server; route `/health` báo cáo chính xác trạng thái `redis: disconnected` và liveness vẫn duy trì 200 OK.
-- **AI Providers Multi-Tier Failover:** Luồng dịch và TTS hỗ trợ chuyển đổi dự phòng tự động (Failover): Google Translate ➔ LLM Direct ➔ LLM Restyle; ElevenLabs ➔ EdgeTTS ➔ ZeroTTS. ZeroTTS là sidecar nội bộ không bao giờ tự spawn trong môi trường Production.
+- **AI Providers Multi-Tier Failover:** Luồng dịch và TTS hỗ trợ chuyển đổi dự phòng tự động (Failover): Google Translate ➔ LLM Direct ➔ LLM Restyle; Edge TTS ➔ Google Cloud TTS (nếu có key) ➔ Google TTS. ElevenLabs/OpenAI TTS và ZeroTTS đã bị gỡ bỏ.
 
 ---
 

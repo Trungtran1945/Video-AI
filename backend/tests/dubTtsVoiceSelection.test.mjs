@@ -11,60 +11,53 @@ function assert(cond, msg) {
 
 function candidates() {
   return [
-    { id: 'zerotts', apiKeyId: null, provider: { id: 'zerotts', voice: 'maichi', model: 'zerotts' } },
+    { id: 'google_cloud_tts', apiKeyId: null, provider: { id: 'google_cloud_tts', voice: 'vi-VN-Wavenet-A', model: 'vi-VN-Wavenet-A' } },
     { id: 'edge_tts', apiKeyId: null, provider: { id: 'edge_tts', voice: 'vi-VN-HoaiMyNeural', model: 'edge_tts' } },
   ];
 }
 
-// 1. ZeroTTS + project voice → provider.voice, model untouched, failover pool untouched.
+// 1. Google Cloud TTS + project voice → provider.voice, model untouched, failover pool untouched.
 {
   const list = candidates();
-  const out = applyVoiceOverride(list, 'zerotts', 'giahuy');
-  assert(out[0].provider.voice === 'giahuy', 'zerotts: provider.voice = giahuy');
-  assert(out[0].provider.model === 'zerotts', 'zerotts: model giữ nguyên (cache identity provider/model)');
+  const out = applyVoiceOverride(list, 'google_cloud_tts', 'vi-VN-Wavenet-B');
+  assert(out[0].provider.voice === 'vi-VN-Wavenet-B', 'google_cloud_tts: provider.voice = vi-VN-Wavenet-B');
+  assert(out[0].provider.model === 'vi-VN-Wavenet-A', 'google_cloud_tts: model giữ nguyên (cache identity provider/model)');
   assert(out[1].provider.voice === 'vi-VN-HoaiMyNeural', 'edge_tts candidate unchanged');
 }
 
 // 2. Empty voice name → no override.
 {
   const list = candidates();
-  applyVoiceOverride(list, 'zerotts', '   ');
-  assert(list[0].provider.voice === 'maichi', 'voiceName rỗng → unchanged');
-  applyVoiceOverride(list, '', 'giahuy');
-  assert(list[0].provider.voice === 'maichi', 'providerId rỗng → unchanged');
+  applyVoiceOverride(list, 'google_cloud_tts', '   ');
+  assert(list[0].provider.voice === 'vi-VN-Wavenet-A', 'voiceName rỗng → unchanged');
+  applyVoiceOverride(list, '', 'vi-VN-Wavenet-B');
+  assert(list[0].provider.voice === 'vi-VN-Wavenet-A', 'providerId rỗng → unchanged');
 }
 
 // 3. google_tts has no voice selection → unchanged.
 {
   const list = [
     { id: 'google_tts', apiKeyId: null, provider: { id: 'google_tts', voice: 'default' } },
-    { id: 'zerotts', apiKeyId: null, provider: { id: 'zerotts', voice: 'maichi' } },
+    { id: 'google_cloud_tts', apiKeyId: null, provider: { id: 'google_cloud_tts', voice: 'vi-VN-Wavenet-A' } },
   ];
   applyVoiceOverride(list, 'google_tts', 'some-voice');
   assert(list[0].provider.voice === 'default', 'google_tts không nhận voice override');
-  assert(list[1].provider.voice === 'maichi', 'provider khác trong pool không bị đổi');
+  assert(list[1].provider.voice === 'vi-VN-Wavenet-A', 'provider khác trong pool không bị đổi');
 }
 
 // 4. Unknown provider id → unchanged.
 {
   const list = candidates();
-  applyVoiceOverride(list, 'khong_ton_tai', 'giahuy');
-  assert(list[0].provider.voice === 'maichi' && list[1].provider.voice === 'vi-VN-HoaiMyNeural',
+  applyVoiceOverride(list, 'khong_ton_tai', 'vi-VN-Wavenet-B');
+  assert(list[0].provider.voice === 'vi-VN-Wavenet-A' && list[1].provider.voice === 'vi-VN-HoaiMyNeural',
     'provider không có trong pool → unchanged');
 }
 
-// 5. ElevenLabs uses voiceId.
-{
-  const list = [{ id: 'elevenlabs', apiKeyId: 'k1', provider: { id: 'elevenlabs', voiceId: '21m00Tcm4TlvDq8ikWAM' } }];
-  applyVoiceOverride(list, 'elevenlabs', 'Rachel');
-  assert(list[0].provider.voiceId === 'Rachel', 'elevenlabs: provider.voiceId = Rachel');
-}
-
-// 6. Trim + cap 64 chars.
+// 5. Trim + cap 64 chars.
 {
   const list = candidates();
   const longName = `  ${'a'.repeat(80)}  `;
-  applyVoiceOverride(list, 'zerotts', longName);
+  applyVoiceOverride(list, 'google_cloud_tts', longName);
   assert(list[0].provider.voice === 'a'.repeat(64), 'voice name được trim + cap 64 ký tự');
 }
 

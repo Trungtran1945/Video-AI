@@ -93,7 +93,8 @@ CREATE TABLE IF NOT EXISTS settings (
     active_subtitle_provider VARCHAR(64) DEFAULT 'whisper',
     active_translate_provider VARCHAR(64) DEFAULT 'google_translate',
     voice_provider VARCHAR(64) DEFAULT 'edge_tts',
-    aspect_ratio VARCHAR(16) DEFAULT '16:9'
+    aspect_ratio VARCHAR(16) DEFAULT '16:9',
+    default_subtitle_style JSONB DEFAULT NULL
 );
 
 -- =============================================================================

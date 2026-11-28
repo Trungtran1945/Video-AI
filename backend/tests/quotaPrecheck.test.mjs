@@ -54,12 +54,12 @@ async function seedLogs(n, provider = 'pretest') {
   assert(Number.isFinite(pre.warning?.estimatedShortfall) && pre.warning.estimatedShortfall > 0, `shortfall dương (got ${pre.warning?.estimatedShortfall})`)
 }
 
-// 3. Provider không RPD (elevenlabs seed RPD null, RPM=2): 5 calls/phút → minute
+// 3. Provider không RPD (google_cloud_tts seed RPD null, RPM=20): 50 calls/phút → minute
 // warning (contract mới BE-Q05 — không còn early-return khi thiếu RPD); provider
 // hoàn toàn không limits → không warning (§6 item 8).
 {
-  await seedLogs(5, 'elevenlabs')
-  const preMinute = await precheckStage(userId, 'elevenlabs', 10)
+  await seedLogs(50, 'google_cloud_tts')
+  const preMinute = await precheckStage(userId, 'google_cloud_tts', 10)
   assert(preMinute.allowed === true && preMinute.warning?.type === 'minute_rate_limit_risk', `RPD null + minute 250% → minute warning (got ${preMinute.warning?.type})`)
   const preNone = await precheckStage(userId, 'nolimits_xyz', 10)
   assert(preNone.allowed === true && preNone.warning === null, 'không limits nào → không warning')

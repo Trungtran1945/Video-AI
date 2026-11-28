@@ -51,7 +51,7 @@ assert(isOriginAllowed('https://a.example.com', { nodeEnv: 'production', corsOri
   assert(uploadSrc.includes('multer'), 'legacy multipart upload preserved')
   assert(/raw\(\{\s*type:\s*'application\/octet-stream',\s*limit:\s*'(10|16)mb'\s*\}\)/.test(uploadSrc), 'resumable chunk endpoint keeps bounded raw limit')
   assert(CHUNK_SIZE === 8 * 1024 * 1024, 'resumable protocol chunk size remains 8MiB')
-  assert(MAX_SIZE === 2 * 1024 * 1024 * 1024, 'resumable max size remains 2GiB')
+  assert(MAX_SIZE === 4 * 1024 * 1024 * 1024, 'resumable max size is 4GiB (composer background ~3GB)')
 }
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`)

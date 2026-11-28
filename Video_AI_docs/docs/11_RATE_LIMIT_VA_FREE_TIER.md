@@ -10,7 +10,7 @@ Tài liệu này bổ sung cho `01_KIEN_TRUC_TONG_THE.md` và `03_THIET_KE_BACKE
 - **Giới hạn chuyên biệt cho Gemini (`backend/src/providers/rateLimit.js`, `geminiClient.js`)**: Quản lý sliding window theo từng key (`GEMINI_RPM` mặc định 10), tự động trích xuất độ trễ `Retry-After` / `retry in Xs` kết hợp exponential backoff 1s→30s (cap 60s), số lần retry tối đa `GEMINI_MAX_RETRIES = 5`.
 - **Bộ nhớ đệm kết quả AI (`ProviderCache`)**: Lưu tại bảng `provider_cache` với khoá băm SHA-256 từ `(provider + type + model + normalized input)` với thời hạn lưu trữ (TTL) 90 ngày. Bổ sung canonical cache riêng cho ASR Whisper (`buildAsrCacheInput`).
 - **Chiến lược dự phòng (Failover)**:
-  - TTS: Edge-TTS lỗi → Google TTS → ZeroTTS / ElevenLabs (`backend/src/lib/providerFailover.js`).
+  - TTS: Edge TTS lỗi → Google Cloud TTS (nếu có key) → Google TTS (`backend/src/lib/providerFailover.js`).
   - Translate: Google Translate lỗi → LLM direct translation theo chiến lược 3 vòng (TransFlow).
   - FFmpeg: NVENC lỗi → tự động chuyển sang CPU `libx264`.
   - Ingest: Audio quá ồn hoặc lỗi loudnorm → copy audio thô an toàn.
@@ -40,9 +40,8 @@ Giá trị mặc định cho các gói free-tier phổ biến (được seed s�
 | --- | --- | --- | --- | --- |
 | `gemini` | free | 10 | 250 | 1 |
 | `openai` | free-trial | 3 | 200 | 1 |
-| `elevenlabs`| free | 2 | — (giới hạn theo ký tự) | 1 |
+| `google_cloud_tts` | free | 20 | — (4M ký tự/tháng) | 4 |
 | `edge_tts` | free (unlimited)| 20 | — | 2 |
-| `zero_tts` | local (sidecar) | 10 | — | 1 |
 
 ---
 

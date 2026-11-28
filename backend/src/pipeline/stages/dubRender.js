@@ -5,7 +5,6 @@ import { query } from '../../db/query.js'
 import { createOutput } from '../../services/outputService.js'
 import { assertRunOwner } from '../../services/projectAdmission.js'
 import {
-  applySubtitleMasks,
   burnSubtitlesStyled,
   buildDubTrack,
   muxStream,
@@ -16,12 +15,13 @@ import { ffmpeg } from '../../media/ffmpeg.js'
 import {
   projectDir, ensureDir, stageSourceMedia, toStorageKey, round3, parseParams,
 } from '../context.js'
+import { assertTranslateComplete } from './dubTranslate.js'
+import { normalizeSubtitleStyle, subtitleStyleToAss } from '../../lib/subtitleStyle.js'
 
 // dub.render (docs/05 §B.7, transflow doc 15 §5): mask/blur hardsub gốc → burn-in ASS → audio mix → mux NVENC.
 // BLOCK_RENDER: segment thiếu TTS audio khi dubbing bật → throw, không dùng giọng gốc,
 // không mượn file segment khác.
 const BURN_TIMEOUT = 20 * 60 * 1000
-const MASK_TIMEOUT = 20 * 60 * 1000
 const DUB_TRACK_TIMEOUT = 15 * 60 * 1000
 
 export async function dubRender(ctx) {
@@ -64,31 +64,27 @@ export async function dubRender(ctx) {
   let workingFile = src
   setProgress(30)
 
-  // ── 1. Mask/blur vùng hardsub gốc (AUTO_STATIC từ dub.mask + MANUAL từ API).
-  // Chạy TRƯỚC burn ASS để subtitle dịch overlay sau luôn visible (render order:
-  // source → mask → translated subtitle → audio mix → mux).
-  const maskMethod = params.maskMethod === 'solid' ? 'solid' : 'blur'
-  // loadSubtitleRegions chỉ trả về mask APPROVED và enabled !== 0 (STT-only +
-  // AUTO_STATIC tĩnh 0→duration do dub.mask ghi sau dub.translate).
-  const activeMasks = await loadSubtitleRegions(project.id, { maskMethod })
-  if (activeMasks.length) {
-    await assertRunOwner(project.id, runToken)
-    console.log(`[dub.render] Burning ${activeMasks.length} APPROVED mask(s) vào video trước ASS`)
-    const maskedFile = path.join(dir, 'masked.mp4')
-    await applySubtitleMasks(workingFile, activeMasks, {
-      width: info.width || 1280,
-      height: info.height || 720,
-      out: maskedFile,
-      timeout: MASK_TIMEOUT,
-    })
-    if (workingFile !== src) {
-      try { fs.unlinkSync(workingFile) } catch (_) {}
-    }
-    workingFile = maskedFile
+  // Không còn lớp che hardsub: phụ đề dịch được đốt trực tiếp lên video nguồn.
+  // Giữ lại gate dịch tại đây (trước đây nằm ở dub.mask) để bản dịch sửa tay
+  // không tạo ra cue thiếu khi chạy lại từ dub.render.
+  const allSegments = await query(
+    `SELECT id, text, translation FROM transcript_segments WHERE project_id = ?`,
+    [project.id]
+  )
+  const pool = (allSegments || []).filter((r) => r.text && String(r.text).trim())
+  const translations = new Map()
+  for (const r of pool) {
+    if (r.translation && String(r.translation).trim()) translations.set(r.id, r.translation)
   }
-  setProgress(40)
+  try {
+    assertTranslateComplete(pool, translations, [])
+  } catch (_) {
+    const error = new Error(`TRANSLATE_NEEDS_REVIEW: dub.render đợi dịch xong (${translations.size}/${pool.length}) — sửa tay qua PATCH /projects/:id/segments/:segmentId/translation rồi chạy lại từ dub.translate`)
+    error.code = 'TRANSLATE_NEEDS_REVIEW'
+    throw error
+  }
 
-  // ── 2. Burn-in phụ đề dịch dạng ASS \pos theo bbox cũ (docs/05 §B.7) ──
+  // ── 1. Burn-in phụ đề dịch dạng ASS theo style người dùng ──
   const segments = await query(
     `SELECT * FROM transcript_segments WHERE project_id = ? AND translation IS NOT NULL AND translation != ''
      ORDER BY start_sec ASC`,
@@ -96,12 +92,10 @@ export async function dubRender(ctx) {
   )
   if (segments.length) {
     await assertRunOwner(project.id, runToken)
-    // Truyền activeMasks (APPROVED masks) vào buildAss để căn chỉnh vị trí phụ đề nếu cần.
-    const assPath = buildAss(dir, segments, activeMasks, {
+    const assPath = buildAss(dir, segments, normalizeSubtitleStyle(params.subtitleStyle), {
       width: info.width || 1280,
       height: info.height || 720,
       title: project.title,
-      subPosition: params.subPosition || 'bottom',
     })
     const burnedFile = path.join(dir, 'burned.mp4')
     await burnSubtitlesStyled(workingFile, assPath, burnedFile, { timeout: BURN_TIMEOUT })
@@ -269,165 +263,10 @@ export async function dubRender(ctx) {
   }
 }
 
-// Đọc subtitle/mask regions đã persist (nếu có). Scale-invariant ratio 0..1,
-// tương ứng resolution video thực tế qua PlayResX/Y + centerOf().
-// Đọc subtitle/mask regions đã persist (nếu có). Scale-invariant ratio 0..1,
-// tương ứng resolution video thực tế qua PlayResX/Y + centerOf().
-// STT-only TRANSLATE_DUB (§4.1): Chỉ render các mask MANUAL đã APPROVED và enabled !== 0.
-// Tuyệt đối không tự động derive mask từ OCR transcript_segments vào render.
-// DB query failure PHẢI throw BLOCK_RENDER: MASK_DATA_UNAVAILABLE (không nuốt lỗi).
-// APPROVED mask malformed / invalid geometry PHẢI throw BLOCK_RENDER: MASK_INVALID.
-export async function loadSubtitleRegions(projectId, { maskMethod = 'blur', includeLegacyAuto = false } = {}) {
-  let rows
-  try {
-    rows = await query(
-      `SELECT * FROM ocr_regions WHERE project_id = ? ORDER BY start_sec ASC`,
-      [projectId]
-    )
-  } catch (err) {
-    const error = new Error(`BLOCK_RENDER: MASK_DATA_UNAVAILABLE — Không thể đọc dữ liệu mask từ cơ sở dữ liệu: ${err.message}`)
-    error.code = 'BLOCK_RENDER'
-    throw error
-  }
-
-  const approved = []
-  for (const row of rows || []) {
-    const rawStatus = String(row.status || '').toUpperCase()
-    const isApproved = rawStatus === 'APPROVED'
-    const isEnabled = row.enabled !== 0 && row.enabled !== false && row.enabled !== '0'
-
-    // DRAFT và DISABLED không được render (§2: chỉ APPROVED mới burn vào video thật).
-    if (!isApproved || !isEnabled) {
-      continue
-    }
-
-    const norm = normalizeRegion(row)
-    if (!norm) {
-      const detail = getRegionValidationError(row)
-      const error = new Error(`BLOCK_RENDER: MASK_INVALID — Mask ${row.id || 'unknown'} có toạ độ hoặc timing không hợp lệ${detail ? ` (${detail})` : ''}`)
-      error.code = 'BLOCK_RENDER'
-      error.maskId = row.id || null
-      throw error
-    }
-    approved.push(norm)
-  }
-
-  // Tương thích ngược: chỉ derive khi cờ includeLegacyAuto được bật tường minh.
-  if (includeLegacyAuto) {
-    const auto = await deriveAutoRegions(projectId, maskMethod)
-    const approvedAuto = auto.filter((r) => r.status === 'APPROVED' && r.enabled !== 0)
-    return [...approved, ...approvedAuto]
-  }
-
-  return approved
-}
-
-// Dựng mask từ transcript OCR legacy (nếu còn trong DB cũ).
-// STT-only TRANSLATE_DUB không tự động render các mask này.
-// Chỉ match các row có source = 'ocr' tường minh (LOWER/TRIM), KHÔNG match source IS NULL.
-export async function deriveAutoRegions(projectId, maskMethod = 'blur') {
-  const type = maskMethod === 'solid' ? 'solid' : 'blur'
-  let rows
-  try {
-    rows = await query(
-      `SELECT id, start_sec, end_sec, text, confidence, ratio_x, ratio_y, ratio_w, ratio_h
-       FROM transcript_segments
-       WHERE project_id = ? AND LOWER(TRIM(source)) = 'ocr'
-         AND ratio_x IS NOT NULL AND ratio_y IS NOT NULL AND ratio_w IS NOT NULL AND ratio_h IS NOT NULL
-       ORDER BY start_sec ASC`,
-      [projectId]
-    )
-  } catch (err) {
-    const error = new Error(`BLOCK_RENDER: MASK_DATA_UNAVAILABLE — Lỗi truy vấn transcript segments: ${err.message}`)
-    error.code = 'BLOCK_RENDER'
-    throw error
-  }
-
-  const out = []
-  for (const s of rows || []) {
-    const r = normalizeRegion({
-      ratio_x: s.ratio_x, ratio_y: s.ratio_y, ratio_w: s.ratio_w, ratio_h: s.ratio_h,
-      start_sec: s.start_sec, end_sec: s.end_sec,
-    })
-    if (!r) continue
-    out.push({
-      ...r,
-      id: `legacy_ocr:${s.id}`,
-      type,
-      blur_radius: 8,
-      opacity: 1,
-      enabled: 0,
-      text: s.text,
-      confidence: s.confidence,
-      source: 'LEGACY_OCR',
-      status: 'DRAFT',
-      isLegacy: true,
-    })
-  }
-  return out
-}
-
-export function getRegionValidationError(r) {
-  if (!r) return 'dữ liệu mask rỗng'
-  const rx = Number(r.ratioX ?? r.ratio_x)
-  const ry = Number(r.ratioY ?? r.ratio_y)
-  const rw = Number(r.ratioW ?? r.ratio_w)
-  const rh = Number(r.ratioH ?? r.ratio_h)
-  const s = Number(r.start_sec ?? r.startSec)
-  const e = Number(r.end_sec ?? r.endSec)
-
-  if (![rx, ry, rw, rh, s, e].every(Number.isFinite)) {
-    return 'thiếu toạ độ hoặc timing'
-  }
-  if (rw <= 0 || rh <= 0) {
-    return `kích thước không hợp lệ (ratioW: ${rw}, ratioH: ${rh})`
-  }
-  if (rx < 0 || rx > 1 || ry < 0 || ry > 1 || rw > 1 || rh > 1) {
-    return `toạ độ ngoài khoảng [0, 1] (ratioX: ${rx}, ratioY: ${ry}, ratioW: ${rw}, ratioH: ${rh})`
-  }
-  if (!(e > s) || s < 0) {
-    return `timing không hợp lệ (start: ${s}s, end: ${e}s)`
-  }
-  return null
-}
-
-export function normalizeRegion(r) {
-  if (!r) return null
-  const ratioX = Number(r.ratioX ?? r.ratio_x)
-  const ratioY = Number(r.ratioY ?? r.ratio_y)
-  const ratioW = Number(r.ratioW ?? r.ratio_w)
-  const ratioH = Number(r.ratioH ?? r.ratio_h)
-  const startSec = Number(r.start_sec ?? r.startSec)
-  const endSec = Number(r.end_sec ?? r.endSec)
-  if (![ratioX, ratioY, ratioW, ratioH, startSec, endSec].every(Number.isFinite)) return null
-  if (ratioW <= 0 || ratioH <= 0) return null
-  if (ratioX < 0 || ratioY < 0 || ratioX > 1 || ratioY > 1) return null
-  if (!(endSec > startSec)) return null
-  const type = r.type === 'solid' ? 'solid' : 'blur'
-  const blurRaw = Number(r.blur_radius ?? r.blurRadius ?? 8)
-  const opRaw = Number(r.opacity ?? r.mask_strength ?? 1)
-  const enabled = r.enabled === 0 || r.enabled === false || r.enabled === '0' ? 0 : 1
-  const source = r.source || 'MANUAL'
-  const rawStatus = String(r.status || '').toUpperCase()
-  return {
-    id: r.id ?? null,
-    ratioX, ratioY, ratioW: Math.min(1, ratioW), ratioH: Math.min(1, ratioH),
-    start_sec: startSec, end_sec: endSec,
-    type,
-    blur_radius: Number.isFinite(blurRaw) ? blurRaw : 8,
-    opacity: Number.isFinite(opRaw) ? opRaw : 1,
-    enabled,
-    text: typeof r.text === 'string' ? r.text : null,
-    confidence: Number.isFinite(Number(r.confidence)) ? Number(r.confidence) : null,
-    source,
-    // Status hợp lệ: DRAFT | APPROVED | DISABLED. Mặc định là DRAFT (chỉ render khi APPROVED).
-    status: ['DRAFT', 'APPROVED', 'DISABLED'].includes(rawStatus) ? rawStatus : 'DRAFT',
-  }
-}
-
-// Sinh file ASS với Dialogue \pos định vị theo vùng mask (tính từ ratioX/Y/W/H).
-// subPosition: 'original' (đè lên vùng mask) | 'top' | 'bottom' | 'custom' (docs/01 §3.2).
-export function buildAss(dir, segments, regions, { width, height, title, subPosition = 'bottom' }) {
+// Sinh file ASS từ style phụ đề người dùng: hộp nền đặc (BorderStyle 3),
+// vị trí/kích thước ánh xạ sang \pos + MarginL/R, không còn phụ thuộc mask.
+export function buildAss(dir, segments, style, { width, height, title }) {
+  const { styleLine, marginL, marginR, cx, cy } = subtitleStyleToAss(style, { width, height })
   const header = [
     '[Script Info]',
     `Title: ${title || 'SubVideo AI dub'}`,
@@ -438,71 +277,18 @@ export function buildAss(dir, segments, regions, { width, height, title, subPosi
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    'Style: Dub,Arial,42,&H00FFFFFF,&H000000FF,&H00202020,&H80000000,-1,0,0,0,100,100,0,0,1,2.5,1,2,40,40,40,1',
+    styleLine,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
   ].join('\n')
-
-  // Vị trí pixel từ tỷ lệ (scale-invariant): tâm ngang bbox, lệch lên trên 1 chút.
-  const centerOf = (r) => ({
-    cx: Math.round((Number(r.ratioX) + Number(r.ratioW) / 2) * width),
-    cy: Math.round((Number(r.ratioY) + Number(r.ratioH) * 0.72) * height),
-  })
-  const lines = segments.map((seg, i) => {
-    const region = pickRegion(regions, Number(seg.start_sec), Number(seg.end_sec))
+  const lines = (segments || []).map((seg) => {
     const text = escapeAssText(seg.translation)
-    // Clamp với cue kế tiếp để alignEnd không tạo overlap ASS (§11).
-    const nextStart = i + 1 < segments.length ? Number(segments[i + 1].start_sec) : null
-    const end = alignEnd(seg, regions, nextStart)
-    if (region && subPosition === 'original') {
-      // Đè lên vùng mask cũ (docs/05 §B.7: phụ đề mới đè đúng chỗ hardsub gốc)
-      const { cx, cy } = centerOf(region)
-      return `Dialogue: 0,${assTime(Number(seg.start_sec))},${assTime(end)},Dub,,0,0,0,,{\\an5\\pos(${cx},${cy})}${text}`
-    }
-    if (subPosition === 'top') {
-      const cx = Math.round(width / 2)
-      const cy = Math.round(height * 0.12)
-      return `Dialogue: 0,${assTime(Number(seg.start_sec))},${assTime(end)},Dub,,0,0,0,,{\\an8\\pos(${cx},${cy})}${text}`
-    }
-    if (subPosition === 'bottom') {
-      const cx = Math.round(width / 2)
-      const cy = Math.round(height * 0.90)
-      return `Dialogue: 0,${assTime(Number(seg.start_sec))},${assTime(end)},Dub,,0,0,0,,{\\an2\\pos(${cx},${cy})}${text}`
-    }
-    // 'custom' (chưa có toạ độ riêng) hoặc không có region → mặc định đáy khung
-    return `Dialogue: 0,${assTime(Number(seg.start_sec))},${assTime(end)},Dub,,0,0,0,,{\\an2}${text}`
+    return `Dialogue: 0,${assTime(Number(seg.start_sec))},${assTime(Number(seg.end_sec))},Dub,,${marginL},${marginR},0,,{\\pos(${cx},${cy})\\an5}${text}`
   })
-
   const filePath = path.join(dir, 'subtitles.ass')
   fs.writeFileSync(filePath, header + '\n' + lines.join('\n') + '\n', 'utf8')
   return filePath
-}
-
-export function pickRegion(regions, startSec, endSec) {
-  const mid = (startSec + endSec) / 2
-  return (regions || []).find((r) => r.enabled !== 0 && mid >= Number(r.start_sec) && mid <= Number(r.end_sec)) || null
-}
-
-// Kéo dài end tới hết region nếu câu kết thúc sát mép dưới của vùng chữ đang hiển thị.
-// nextStartSec (start của cue kế, nếu có): clamp để không overlap cue kế (§11).
-// Canonical timing là transcript_segments.start_sec/end_sec — hàm này chỉ đọc số,
-// không cộng offset (offset STT đã cộng đúng 1 lần ở dubStt).
-export function alignEnd(seg, regions, nextStartSec = null) {
-  const end = Number(seg.end_sec)
-  const region = pickRegion(regions, Number(seg.start_sec), end)
-  let out = end
-  if (region && end < Number(region.end_sec) && Number(region.end_sec) - end < 1.2) {
-    out = Number(region.end_sec)
-  }
-  // Chỉ clamp khi caller truyền start của cue kế (null/undefined = cue cuối, giữ nguyên).
-  if (nextStartSec !== null && nextStartSec !== undefined) {
-    const next = Number(nextStartSec)
-    if (Number.isFinite(next) && out > next - 0.02) {
-      out = Math.max(Number(seg.start_sec), next - 0.02)
-    }
-  }
-  return round3(out)
 }
 
 function escapeAssText(text) {

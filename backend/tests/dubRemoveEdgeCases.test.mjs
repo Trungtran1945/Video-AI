@@ -55,13 +55,13 @@ try {
   // EDGE 1: snake_case enable_dubbing in params
   console.log('\n--- EDGE 1: snake_case and string parameter variations ---')
   const stagesSnake = runner.stagesForProject({ mode: 'TRANSLATE_DUB', params: { enable_dubbing: false } })
-  assert(stagesSnake.length === 6 && !stagesSnake.includes('dub.ttsAlign'), 'enable_dubbing: false correctly excludes dub.ttsAlign')
+  assert(stagesSnake.length === 5 && !stagesSnake.includes('dub.ttsAlign'), 'enable_dubbing: false correctly excludes dub.ttsAlign')
 
   const stagesStringFalse = runner.stagesForProject({ mode: 'TRANSLATE_DUB', params: { enableDubbing: 'false' } })
-  assert(stagesStringFalse.length === 6 && !stagesStringFalse.includes('dub.ttsAlign'), 'enableDubbing: "false" string correctly excludes dub.ttsAlign')
+  assert(stagesStringFalse.length === 5 && !stagesStringFalse.includes('dub.ttsAlign'), 'enableDubbing: "false" string correctly excludes dub.ttsAlign')
 
   const stagesAudioModeOnly = runner.stagesForProject({ mode: 'TRANSLATE_DUB', params: { enableDubbing: true, audioMode: 'ORIGINAL_ONLY' } })
-  assert(stagesAudioModeOnly.length === 6 && !stagesAudioModeOnly.includes('dub.ttsAlign'), 'enableDubbing: true with audioMode: ORIGINAL_ONLY excludes dub.ttsAlign')
+  assert(stagesAudioModeOnly.length === 5 && !stagesAudioModeOnly.includes('dub.ttsAlign'), 'enableDubbing: true with audioMode: ORIGINAL_ONLY excludes dub.ttsAlign')
 
   // EDGE 2: Request invalid stage dub.ttsAlign via regenerate when dubbing is disabled
   console.log('\n--- EDGE 2: Rejecting dub.ttsAlign in regenerate when dubbing disabled ---')
@@ -102,7 +102,7 @@ try {
     source_video_key: 'uploads/src_edge.mp4',
     params: JSON.stringify({ enableDubbing: true, voiceProvider: 'edge_tts' }),
   })
-  for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask', 'dub.ttsAlign']) {
+  for (const st of ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.ttsAlign']) {
     await insert('generation_jobs', {
       id: uuidv4(),
       project_id: pEdge2,

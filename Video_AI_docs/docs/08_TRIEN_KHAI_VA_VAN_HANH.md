@@ -8,7 +8,7 @@ Hệ thống được thiết kế để triển khai production tinh gọn bằ
 
 - **Ngôn ngữ & Runtime**: JavaScript (ES modules) trên Node.js 22 LTS (không dùng TypeScript/dist).
 - **Quy trình chạy**:
-  - Local Dev: Khởi động backend (`cd backend && npm run dev` chạy `scripts/dev.mjs`, tự động khởi tạo sidecar ZeroTTS Python nếu cấu hình bật), sau đó khởi động frontend (`cd frontend && npm run dev`). ZeroTTS trả về byte WAV và backend dùng FFmpeg cục bộ để chuyển đổi sang MP3 (cần kiểm tra `ffmpeg -version` và `ffprobe -version`).
+  - Local Dev: Khởi động backend (`cd backend && npm run dev` chạy `scripts/dev.mjs` — chỉ khởi động API), sau đó khởi động frontend (`cd frontend && npm run dev`). Giọng mặc định là Edge TTS; Google Cloud TTS là failover khi có `GOOGLE_CLOUD_TTS_API_KEY`. Cần kiểm tra `ffmpeg -version` và `ffprobe -version` để probe audio.
   - Production: Backend chạy bằng lệnh `node server.js` (hoặc `npm start`). Tuyệt đối không tự động spawn tiến trình Python trong production.
 - **Cơ sở dữ liệu**: PostgreSQL 16+ kết nối qua chuỗi kết nối `DATABASE_URL=postgresql://...`.
 - **Lưu trữ Tệp Media (`storage_data`)**: Mount volume lưu trữ tại `/app/storage`, phân lập theo dự án:
@@ -98,7 +98,7 @@ ADMIN_PASSWORD=admin_secure_password_min_12_chars
 # AI Provider API Keys
 GEMINI_API_KEY=...
 OPENAI_API_KEY=...
-ELEVENLABS_API_KEY=...
+GOOGLE_CLOUD_TTS_API_KEY=...
 
 # Quota & Concurrency Guards
 MAX_CONCURRENT_PROJECTS_PER_USER=2

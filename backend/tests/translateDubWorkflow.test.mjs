@@ -36,22 +36,12 @@ async function cols(table) {
   }
 }
 
-// ── 2. Mask status validation ──
+// ── 2. Subtitle style validation ──
 {
-  const { validateMaskInput, toMaskJson } = await import('../src/routes/v1/masks.js')
-  const base = { ratioX: 0.1, ratioY: 0.7, ratioW: 0.8, ratioH: 0.2, startSec: 1, endSec: 3 }
-  const ok = validateMaskInput({ ...base, status: 'APPROVED' })
-  assert(ok.ok === true && ok.value.status === 'APPROVED', 'status APPROVED được chấp nhận')
-  const def = validateMaskInput({ ...base })
-  assert(def.ok === true && def.value.status === 'DRAFT', `mask mới default DRAFT (got: ${def.value.status})`)
-  const bad = validateMaskInput({ ...base, status: 'BOGUS' })
-  assert(bad.ok === false && bad.field === 'status', 'status lạ bị từ chối')
-  const partial = validateMaskInput({ status: 'DISABLED' }, { partial: true })
-  assert(partial.ok === true && partial.value.status === 'DISABLED', 'PATCH status DISABLED pass')
-  const auto = toMaskJson({ id: 'auto:x', source: 'AUTO', enabled: 1 })
-  assert(auto.status === 'APPROVED', `mask AUTO ảo coi như APPROVED (got: ${auto.status})`)
-  const manual = toMaskJson({ id: 'm1', source: 'MANUAL', enabled: 1 })
-  assert(manual.status === 'DRAFT', `manual thiếu status → DRAFT (got: ${manual.status})`)
+  const { normalizeSubtitleStyle } = await import('../src/lib/subtitleStyle.js')
+  const style = normalizeSubtitleStyle({ fontFamily: 'Arial', fontSize: 999, fontColor: 'red' })
+  assert(style.fontSize === 120 && style.fontColor === '#FFFFFF', 'invalid style fields are normalised')
+  assert(style.box.x + style.box.w <= 1 && style.box.y + style.box.h <= 1, 'box stays inside video frame')
 }
 
 // ── 3. Output gating: GET /:id ẩn output khi pipeline active ──
@@ -72,38 +62,18 @@ async function cols(table) {
   assert(events.includes("'completed'"), 'events.js done-condition bao gồm completed')
 }
 
-// ── 5. Render: APPROVED-only + alignEnd clamp + final verify ──
+// ── 5. Render: style-driven ASS + final verify ──
 {
-  const { normalizeRegion, alignEnd, loadSubtitleRegions } = await import('../src/pipeline/stages/dubRender.js')
-  const draft = normalizeRegion({ ratio_x: 0.1, ratio_y: 0.7, ratio_w: 0.8, ratio_h: 0.2, start_sec: 1, end_sec: 3, source: 'MANUAL' })
-  assert(draft?.status === 'DRAFT', `normalize MANUAL thiếu status → DRAFT (got: ${draft?.status})`)
-  const appr = normalizeRegion({ ratio_x: 0.1, ratio_y: 0.7, ratio_w: 0.8, ratio_h: 0.2, start_sec: 1, end_sec: 3, source: 'MANUAL', status: 'APPROVED' })
-  assert(appr?.status === 'APPROVED', 'normalize giữ APPROVED')
-
-  // DB: DRAFT bị loại, APPROVED được giữ
-  const pid = 'proj-wf-render'
-  await run(`INSERT INTO users (id, email, password) VALUES ('u-wf', 'u-wf@test.local', 'pw') ON CONFLICT DO NOTHING`)
-  await run(`DELETE FROM projects WHERE id = ?`, [pid])
-  await run(`INSERT INTO projects (id, user_id, mode, title) VALUES (?, ?, ?, ?)`, [pid, 'u-wf', 'TRANSLATE_DUB', 'wf'])
-  await run(`INSERT INTO ocr_regions (id, project_id, start_sec, end_sec, ratio_x, ratio_y, ratio_w, ratio_h, source, status, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ['m-draft', pid, 0, 2, 0.1, 0.7, 0.8, 0.2, 'MANUAL', 'DRAFT', 1])
-  await run(`INSERT INTO ocr_regions (id, project_id, start_sec, end_sec, ratio_x, ratio_y, ratio_w, ratio_h, source, status, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ['m-appr', pid, 0, 2, 0.1, 0.7, 0.8, 0.2, 'MANUAL', 'APPROVED', 1])
-  const regions = await loadSubtitleRegions(pid, { maskMethod: 'blur' })
-  assert(regions.some((r) => r.id === 'm-appr'), 'loadSubtitleRegions giữ APPROVED')
-  assert(!regions.some((r) => r.id === 'm-draft'), 'loadSubtitleRegions loại DRAFT')
-
-  // alignEnd clamp với cue kế
-  const regs = [{ ratioX: 0.1, ratioY: 0.7, ratioW: 0.8, ratioH: 0.2, start_sec: 0, end_sec: 5, enabled: 1, status: 'APPROVED' }]
-  const clamped = alignEnd({ start_sec: 0, end_sec: 4.5 }, regs, 4.6)
-  assert(clamped <= 4.6, `alignEnd clamp với cue kế (got: ${clamped})`)
-  const extended = alignEnd({ start_sec: 0, end_sec: 4.5 }, regs, 10)
-  assert(extended === 5, `alignEnd vẫn kéo tới region end khi không overlap (got: ${extended})`)
+  const { buildAss } = await import('../src/pipeline/stages/dubRender.js')
+  const { DEFAULT_SUBTITLE_STYLE } = await import('../src/lib/subtitleStyle.js')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wf-ass-'))
+  const p = buildAss(dir, [{ start_sec: 0, end_sec: 1, translation: 'hello' }], DEFAULT_SUBTITLE_STYLE, { width: 1280, height: 720, title: 'wf' })
+  const ass = fs.readFileSync(p, 'utf8')
+  assert(ass.includes('\\pos(640,648)\\an5'), 'ASS cue uses style box centre')
+  assert(!/mask|region/i.test(ass), 'ASS no longer carries mask vocabulary')
 
   const renderSrc = srcFile('pipeline', 'stages', 'dubRender.js')
   assert(renderSrc.includes('BLOCK_RENDER: INVALID_FINAL'), 'render verify final duration')
-  await run(`DELETE FROM ocr_regions WHERE project_id = ?`, [pid])
-  await run(`DELETE FROM projects WHERE id = ?`, [pid])
 }
 
 // ── 6. PUT transcript nhận text + flags; dubTranslate skip bản sửa tay ──

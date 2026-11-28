@@ -115,7 +115,7 @@ Hệ thống phục vụ các nhóm use-case chính:
 | FR-MC4 | Thay đổi thứ tự ảnh (Reorder) trực tiếp trên giao diện bằng nút điều hướng Lên / Xuống và lưu trữ DB qua API `PUT /assets/reorder` |
 | FR-MC5 | Quét chữ OCR từ hình ảnh tư liệu (Tesseract / Gemini OCR) với cơ chế lưu đệm 2 tầng (Asset cache & Provider cache) |
 | FR-MC6 | Dịch thuật tự động nội dung chữ OCR sang tiếng Việt (Google Translate / LLM) với cơ chế lưu đệm 2 tầng |
-| FR-MC7 | Tổng hợp giọng đọc thuyết minh AI (Edge-TTS, ElevenLabs, VoiceStudio, Google TTS, ZeroTTS) kèm tính năng nghe thử và tự động thêm vào thư viện |
+| FR-MC7 | Tổng hợp giọng đọc thuyết minh AI (Edge TTS, Google Cloud TTS, VoiceStudio, Google TTS) kèm tính năng nghe thử và tự động thêm vào thư viện |
 | FR-MC8 | Tự động dàn dựng (Auto-Arrange): Tự động tính toán thời lượng tổng theo giọng đọc hoặc ảnh mặc định (4s), chia đều ảnh khớp giọng, ducking nhạc nền xuống 0.25, và tạo text overlay từ OCR |
 | FR-MC9 | Đặt lại Timeline (Reset Timeline): Dọn sạch toàn bộ clip trên dòng thời gian kèm hộp thoại cảnh báo xác nhận `AlertDialog` |
 | FR-MC10 | Multi-track Timeline Studio 5 rãnh độc lập (`background`, `image`, `voiceover`, `music`, `text`) với icon và màu nhận diện chuyên nghiệp |

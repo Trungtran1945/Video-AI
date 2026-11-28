@@ -74,8 +74,8 @@ export default function Dashboard() {
   const runningJobs = (jobs || []).filter(j => j.status === 'running' || j.status === 'pending');
 
   const summaryStages = ['summary.transcribe', 'summary.sceneDetect', 'summary.analyze', 'summary.script', 'summary.align', 'summary.tts', 'summary.subtitle', 'summary.render'].map(s => STAGE_LABELS[s]);
-  // D4: đủ 7 bước TRANSLATE_DUB (gồm dub.mask), khớp DUB_STAGES_ALL ở ProjectDetail.
-  const dubStages = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.mask', 'dub.ttsAlign', 'dub.render'].map(s => STAGE_LABELS[s]);
+  // 6 bước TRANSLATE_DUB, khớp DUB_STAGES_ALL ở ProjectDetail.
+  const dubStages = ['dub.ingest', 'dub.stt', 'dub.merge', 'dub.translate', 'dub.ttsAlign', 'dub.render'].map(s => STAGE_LABELS[s]);
 
   return (
     <Layout>

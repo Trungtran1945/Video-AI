@@ -6,6 +6,7 @@ import { validateBody } from '../../middleware/validate.js'
 import { updateSettingsSchema } from '../../validation/schemas.js'
 import { protectFields } from '../../middleware/massAssignment.js'
 import { sensitiveNoCache } from '../../middleware/securityHeaders.js'
+import { normalizeSubtitleStyle, parseSubtitleStyle } from '../../lib/subtitleStyle.js'
 
 const router = Router()
 router.use(authMiddleware)
@@ -26,10 +27,16 @@ const ALLOWED = [
   'active_subtitle_provider',
   'voice_provider',
   'aspect_ratio',
+  'default_subtitle_style',
 ]
 // Booleans/ints stored in settings
 const BOOL_FIELDS = new Set(['auto_upload_youtube', 'notify_on_complete'])
 const INT_FIELDS = new Set(['default_duration', 'max_retries'])
+
+function formatSettings(row) {
+  if (!row) return row
+  return { ...row, default_subtitle_style: parseSubtitleStyle(row.default_subtitle_style) }
+}
 
 async function getOrCreateSettings(userId) {
   let s = await queryOne('SELECT * FROM settings WHERE user_id = ?', [userId])
@@ -51,6 +58,23 @@ function normalize(patch) {
   const out = {}
   for (const f of ALLOWED) {
     if (patch[f] === undefined) continue
+    if (f === 'default_subtitle_style') {
+      if (patch[f] === null || patch[f] === '') {
+        out[f] = null
+        continue
+      }
+      let raw = patch[f]
+      if (typeof raw === 'string') {
+        try { raw = JSON.parse(raw) } catch (_) {
+          const err = new Error('default_subtitle_style must be a JSON object')
+          err.code = 'INVALID_SUBTITLE_STYLE'
+          err.field = f
+          throw err
+        }
+      }
+      out[f] = normalizeSubtitleStyle(raw)
+      continue
+    }
     if (BOOL_FIELDS.has(f)) {
       out[f] = Boolean(patch[f])
       continue
@@ -81,7 +105,7 @@ function normalize(patch) {
 // GET /api/v1/settings
 router.get('/', async (req, res) => {
   try {
-    res.json(await getOrCreateSettings(req.user.id))
+    res.json(formatSettings(await getOrCreateSettings(req.user.id)))
   } catch (err) {
     console.error('Get settings error:', err)
     sendError(res, 500, 'INTERNAL_ERROR', 'Internal server error')
@@ -102,7 +126,7 @@ router.put('/', validateBody(updateSettingsSchema), protectFields(['user_id', 'i
       return sendError(res, 400, 'VALIDATION', validationErr.message, { field: validationErr.field })
     }
     const cols = Object.keys(patch)
-    if (!cols.length) return res.json(await getOrCreateSettings(req.user.id))
+    if (!cols.length) return res.json(formatSettings(await getOrCreateSettings(req.user.id)))
     const sql = `UPDATE settings SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE user_id = ?`
     // Response row read in the same write-lock slot BEFORE persisting.
     let s = await runReturningOne(
@@ -113,7 +137,7 @@ router.put('/', validateBody(updateSettingsSchema), protectFields(['user_id', 'i
       { op: 'update.settings' }
     )
     if (!s) s = await getOrCreateSettings(req.user.id)
-    res.json(s)
+    res.json(formatSettings(s))
   } catch (err) {
     console.error('Update settings error:', err)
     sendError(res, 500, 'INTERNAL_ERROR', 'Internal server error')

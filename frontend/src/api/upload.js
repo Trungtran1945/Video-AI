@@ -60,7 +60,7 @@ function uploadResumable(file, options = {}) {
 
 // F13 contract multipart-vs-resumable (BE upload.js):
 // - Multipart POST /upload (resumable===false): limit 50MB, trả {key,url,filename,size,mimetype} — KHÔNG có videoHash.
-// - Resumable POST /uploads/init → PUT chunk (8MB) → POST complete: limit 2GB, trả {key,url,filename,size,videoHash,mime}.
+// - Resumable POST /uploads/init → PUT chunk (8MB) → POST complete: limit 4GB, trả {key,url,filename,size,videoHash,mime}.
 // File >50MB với resumable===false → 413 hướng sang resumable. Path chính luôn là resumable.
 export const uploadApi = {
   upload(file, options = {}) {

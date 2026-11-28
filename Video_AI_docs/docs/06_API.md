@@ -113,7 +113,8 @@ Body mẫu theo 4 chế độ:
 
 | Method | Path | Auth | Mô tả |
 | --- | --- | --- | --- |
-| POST | `/projects/:id/assets` | Bearer | Tải lên tài nguyên ảnh hoặc âm thanh cho Media Composer (`multipart/form-data`) |
+| POST | `/projects/:id/assets` | Bearer | Tải lên tài nguyên ảnh hoặc âm thanh cho Media Composer (`multipart/form-data`, file nhỏ) |
+| POST | `/projects/:id/assets/from-upload` | Bearer | Đăng ký file đã tải qua TUS thành asset `{ storageKey, name, kind, mimeType }` — dùng cho video nền ~3GB, không copy lại file |
 | GET | `/projects/:id/assets` | Bearer | Lấy danh sách các tài nguyên `AssetItem[]` của dự án |
 | POST | `/projects/:id/assets/reorder` | Bearer | Sắp xếp lại thứ tự hiển thị của các assets `{ assetIds: string[] }` |
 | POST | `/projects/:id/assets/:assetId/ocr` | Bearer | Trích xuất chữ trên ảnh qua OCR Vision (hỗ trợ 2-tier cache) |
@@ -134,7 +135,7 @@ Body mẫu theo 4 chế độ:
 ## 3. Tải lên tệp Media & Kịch bản
 
 ### 3.1. Resumable Upload kiểu TUS (`/uploads`)
-Áp dụng cho mọi tệp video lớn (≤ 2GB), chia theo chunk 8MB cố định:
+Áp dụng cho mọi tệp video lớn (≤ 4GB; video nền Media Composer ~3GB), chia theo chunk 8MB cố định:
 
 | Method | Path | Auth | Mô tả |
 | --- | --- | --- | --- |
