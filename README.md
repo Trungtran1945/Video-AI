@@ -225,6 +225,8 @@ GOOGLE_CLOUD_TTS_API_KEY=your_google_cloud_api_key
 GOOGLE_TRANSLATE_SCRIPT_URL=
 ```
 
+> Cấu hình YouTube OAuth cho local dev: xem [`docs/YOUTUBE_LOCAL_SETUP.md`](docs/YOUTUBE_LOCAL_SETUP.md).
+
 #### Biến môi trường bắt buộc (production)
 
 | Biến | Mô tả |

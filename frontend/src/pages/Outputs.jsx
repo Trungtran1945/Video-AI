@@ -174,7 +174,6 @@ export default function Outputs() {
               const title = o.project_title || o.title;
               const isUploading = publishing && publishTarget?.id === o.id;
               const isStale = Boolean(o.outputStale);
-              const ytNotImplemented = youtubeStatusById[o.id] === 'not_implemented';
 
               return (
                 <motion.div
@@ -302,17 +301,17 @@ export default function Outputs() {
                     ) : (
                       <button
                         type="button"
-                        disabled={isUploading || ytNotImplemented}
+                        disabled={isUploading}
                         onClick={() => handleUploadYoutube(o)}
                         className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-red-500 transition-colors rounded px-1.5 py-0.5 disabled:opacity-50"
-                        title={ytNotImplemented ? 'Tải lên YouTube tự động chưa triển khai — tải file rồi upload thủ công' : youtubeStatusById[o.id] ? `Trạng thái YouTube: ${youtubeStatusById[o.id]}` : 'Tải lên YouTube (riêng tư)'}
+                        title={youtubeStatusById[o.id] ? `Trạng thái YouTube: ${youtubeStatusById[o.id]}` : 'Tải lên YouTube (riêng tư)'}
                       >
                         {isUploading ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin text-red-500" />
                         ) : (
                           <Youtube className="w-3.5 h-3.5 text-red-500" />
                         )}
-                        <span>{isUploading ? 'Đang gửi...' : ytNotImplemented ? 'YouTube chưa hỗ trợ' : youtubeStatusById[o.id] ? `YouTube: ${youtubeStatusById[o.id]}` : 'Tải lên YouTube'}</span>
+                        <span>{isUploading ? 'Đang gửi...' : youtubeStatusById[o.id] ? `YouTube: ${youtubeStatusById[o.id]}` : 'Tải lên YouTube'}</span>
                       </button>
                     )}
                   </div>

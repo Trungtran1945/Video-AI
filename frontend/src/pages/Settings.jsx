@@ -297,9 +297,9 @@ export default function Settings() {
         />
 
         {/* NOTE: auto_upload_youtube / notify_on_complete đã gỡ khỏi UI — backend
-            lưu trữ nhưng chưa có consumer (YouTube upload trả 501, notify luôn bắn
-            qua pipeline bất kể flag). Giữ cột DB để tương thích, không persist-nhưng-không-ai-đọc. */}
-              {/* YouTube OAuth Connection Section */}
+            lưu trữ nhưng chưa có consumer. Giữ cột DB để tương thích.
+            Luồng xuất bản thủ công đã triển khai: Settings → OAuth → Outputs/ProjectDetail → outbox worker. */}
+        {/* YouTube OAuth Connection Section */}
         <div className="rounded-2xl bg-card border border-border p-6 shadow-sm space-y-4 text-left">
           <div className="flex items-center justify-between">
             <div>

@@ -43,24 +43,22 @@ console.log('--- F3: YouTube 501 & Poll Handling ---')
     'F3.1 Backend returns 501 YOUTUBE_NOT_IMPLEMENTED or publishes via startPublish'
   )
 
-  // Frontend catch 501 sets not_implemented
+  // Frontend publishes through the implemented outbox flow with explicit confirmation
   assert(
-    (outputsSrc.includes('YOUTUBE_NOT_IMPLEMENTED') && outputsSrc.includes("'not_implemented'")) ||
-    (outputsSrc.includes('handleExecutePublish') && outputsSrc.includes('not_implemented')),
-    'F3.2 Frontend catches 501 and records not_implemented status'
+    outputsSrc.includes('youtubeApi.publishOutput') && outputsSrc.includes('confirmed: true'),
+    'F3.2 Frontend publishes through youtubeApi.publishOutput with confirmation'
   )
 
-  // Button disabled and label updated
+  // Publish button is disabled only while the request is in flight
   assert(
-    outputsSrc.includes("youtubeStatusById[o.id] === 'not_implemented'") ||
-    outputsSrc.includes("youtubeStatusById[o.id]==='not_implemented'"),
-    'F3.3 Frontend disables button when status is not_implemented'
+    outputsSrc.includes('disabled={isUploading}'),
+    'F3.3 Frontend disables publish button while uploading'
   )
 
-  // Tooltip guidance
+  // Tooltip reflects the real YouTube publish status
   assert(
-    outputsSrc.includes('Tải lên YouTube tự động chưa triển khai — tải file rồi upload thủ công'),
-    'F3.4 Frontend has manual upload guidance tooltip'
+    outputsSrc.includes('Trạng thái YouTube:'),
+    'F3.4 Frontend shows real YouTube status in tooltip'
   )
 
   // Poll logic: excludes 'none' from done statuses
