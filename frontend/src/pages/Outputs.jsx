@@ -9,7 +9,7 @@ import EmptyState from '@/components/EmptyState';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Film, Play, Youtube, Search, ArrowRight, AlertTriangle, Loader2, ExternalLink, AlertCircle, Download } from 'lucide-react';
-import { formatDate, MODE_LABELS, isCompletedStatus } from '@/lib/constants';
+import { formatDate, MODE_LABELS, isCompletedStatus, YOUTUBE_UNVERIFIED_MAX_DURATION_SEC } from '@/lib/constants';
 import { resolveStorageUrl, getMediaThumbnailUrl, getMediaDownloadUrl, downloadMedia } from '@/lib/apiBase';
 import { useToast } from '@/components/ui/use-toast';
 
@@ -328,6 +328,12 @@ export default function Outputs() {
                 <Youtube className="w-5 h-5 text-red-500" />
                 Xuất bản video lên YouTube
               </h3>
+              {(publishTarget?.duration_sec || 0) > YOUTUBE_UNVERIFIED_MAX_DURATION_SEC && (
+                <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
+                  Video &gt;15 phút cần kênh YouTube đã xác minh:{' '}
+                  <a className="underline" href="https://www.youtube.com/verify" target="_blank" rel="noreferrer">youtube.com/verify</a>.
+                </p>
+              )}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();

@@ -43,3 +43,16 @@ Giữ nguyên `MASTER_KEY` (token access/refresh mã hoá AES-256-GCM). Kiểm t
 | `YOUTUBE_QUOTA_EXCEEDED` | Vượt hạn mức 10.000 units/ngày (~1.600 units/lần upload) → đợi reset hoặc xin tăng quota |
 | `scope_missing` | Chưa cấp `youtube.upload` trên màn hình consent → reconnect, tick đủ scope |
 | Refresh token hết hạn sau ~7 ngày | OAuth app ở chế độ Testing; verify app nếu cần dùng lâu dài |
+
+## 5. Video dài 1-2 tiếng (1080p)
+
+YouTube chỉ cho phép video >15 phút nếu kênh đã xác minh. Mỗi người dùng kết nối kênh của mình cần tự xác minh tại https://www.youtube.com/verify (hoặc YouTube Studio → Check for verification). Nếu chưa xác minh, video có thể bị xoá sau khi upload — giao diện sẽ hiện cảnh báo khi output dài hơn 900 giây.
+
+Worker upload đã được tinh chỉnh cho file 1-4GB:
+
+| Biến env | Mặc định | Ý nghĩa |
+|---|---|---|
+| `YOUTUBE_UPLOAD_CHUNK_TIMEOUT_MS` | `300000` | Timeout cho mỗi chunk resumable (5 phút) |
+| `YOUTUBE_MAX_PROCESSING_POLLS` | `480` | Số lần poll processing (30s/lần ≈ 4 giờ) |
+
+Nếu mạng đứt hoặc server restart, worker đọc `bytes_sent` và tiếp tục từ byte đã gửi; `lease_expires_at` được gia hạn sau mỗi chunk nên upload dài không bị worker khác giành claim. Trạng thái có thể theo dõi qua `GET /api/v1/outputs/:id/youtube`.

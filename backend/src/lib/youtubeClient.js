@@ -16,6 +16,7 @@ const TOKEN_URL = 'https://oauth2.googleapis.com/token'
 const REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
 const API_BASE = 'https://www.googleapis.com/youtube/v3'
 const UPLOAD_BASE = 'https://www.googleapis.com/upload/youtube/v3'
+const UPLOAD_CHUNK_TIMEOUT_MS = Number(process.env.YOUTUBE_UPLOAD_CHUNK_TIMEOUT_MS || 300_000)
 
 export class YouTubeHttpError extends Error {
   constructor({ status, code, retryable, quota, invalidGrant, message }) {
@@ -123,7 +124,7 @@ function streamUpload(sessionUri, filePath, start, end, total) {
         resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') })
       })
     })
-    req.setTimeout(120_000, () => req.destroy(new Error('YOUTUBE_TIMEOUT')))
+    req.setTimeout(UPLOAD_CHUNK_TIMEOUT_MS, () => req.destroy(new Error('YOUTUBE_TIMEOUT')))
     req.on('error', (err) => {
       reject(new YouTubeHttpError({
         status: 0,
@@ -167,7 +168,7 @@ function querySession(sessionUri, total) {
         resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') })
       })
     })
-    req.setTimeout(120_000, () => req.destroy(new Error('YOUTUBE_TIMEOUT')))
+    req.setTimeout(UPLOAD_CHUNK_TIMEOUT_MS, () => req.destroy(new Error('YOUTUBE_TIMEOUT')))
     req.on('error', (err) => {
       reject(new YouTubeHttpError({
         status: 0,

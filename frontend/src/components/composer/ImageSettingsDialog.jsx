@@ -7,6 +7,7 @@ import {
   Plus,
   ScanText,
   Sparkles,
+  Save,
   Upload,
   Volume2,
 } from 'lucide-react';
@@ -37,6 +38,8 @@ export default function ImageSettingsDialog({
   onInsertSound,
   onOpenOcr,
   onAssetsRefresh,
+  onSave,
+  saving = false,
 }) {
   const [text, setText] = useState('');
   const [startInput, setStartInput] = useState('0');
@@ -334,9 +337,21 @@ export default function ImageSettingsDialog({
 
         <DialogFooter className="pt-1">
           <button type="button" onClick={() => onOpenChange?.(false)}
-            className="px-3.5 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold cursor-pointer">
+            className="px-3.5 py-1.5 rounded-md border border-border bg-background hover:bg-muted text-foreground text-xs font-semibold cursor-pointer">
             Xong
           </button>
+          {onSave && (
+            <button type="button" disabled={saving} onClick={async () => {
+              try {
+                await onSave?.();
+                onOpenChange?.(false);
+              } catch (_) { /* parent đã hiện toast lỗi */ }
+            }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold cursor-pointer disabled:opacity-50">
+              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              {saving ? 'Đang lưu...' : 'Lưu thay đổi'}
+            </button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

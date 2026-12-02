@@ -1,6 +1,7 @@
 import fs from 'node:fs'
+import { v4 as uuidv4 } from 'uuid'
 import { query, run } from '../../db/query.js'
-import { updateProjectOwned, assertRunOwner } from '../../services/projectAdmission.js'
+import { updateProjectOwned, assertRunOwner, insertProjectOwned, runProjectOwned } from '../../services/projectAdmission.js'
 import { resolveStorageKey, round2 } from '../context.js'
 import composerService from '../../services/composerService.js'
 
@@ -31,10 +32,10 @@ export async function composerIngest(ctx = {}) {
   await assertRunOwner(project.id, runToken)
 
   // 2. Validate that referenced assets/audios exist
-  const assetIds = [...new Set(clips.map((c) => c.asset_id).filter(Boolean))]
-  const assets = assetIds.length
-    ? await query('SELECT * FROM assets WHERE project_id = ?', [project.id])
-    : []
+  // Fetch every asset (not only those referenced by clips): a deleted
+  // background asset removes its clip, and the replacement asset must be
+  // adoptable on the next run.
+  const assets = await query('SELECT * FROM assets WHERE project_id = ?', [project.id])
   const assetMap = new Map(assets.map((a) => [a.id, a]))
 
   const audioIds = [...new Set(clips.map((c) => c.voice_audio_id).filter(Boolean))]
@@ -77,6 +78,53 @@ export async function composerIngest(ctx = {}) {
     if (end > maxEndSec) maxEndSec = end
   }
   const totalDuration = round2(Math.max(1, maxEndSec))
+
+  // 3.1 Repair the background layer. DELETE /assets/:id cascades away the clip
+  // that referenced it, and auto-arrange only runs when there are zero clips.
+  // Without this, a newly uploaded background is never referenced by any clip
+  // and render silently falls back to the solid colour.
+  const bgClips = clips.filter((c) => c.clip_type === 'background')
+  const validBgAssets = assets.filter((a) => {
+    if (a.kind !== 'background') return false
+    const abs = resolveStorageKey(a.storage_key)
+    return Boolean(abs && fs.existsSync(abs))
+  })
+  const existingBgAsset = bgClips[0] ? assetMap.get(bgClips[0].asset_id) : null
+  const existingBgAbs = existingBgAsset ? resolveStorageKey(existingBgAsset.storage_key) : null
+  const bgStillValid = Boolean(existingBgAsset && existingBgAbs && fs.existsSync(existingBgAbs))
+  if (bgClips.length && !bgStillValid) {
+    const replacement = validBgAssets[0] || null
+    await runProjectOwned(
+      project.id,
+      runToken,
+      'UPDATE timeline_clips SET asset_id = ?, meta = ? WHERE project_id = ? AND id = ?',
+      [
+        replacement?.id || null,
+        JSON.stringify({ fit: 'cover', loop: true, muted: true, name: replacement?.name || null }),
+        project.id,
+        bgClips[0].id,
+      ]
+    )
+  } else if (!bgClips.length && validBgAssets.length > 0) {
+    const replacement = validBgAssets[0]
+    const bgTrack = (
+      await query('SELECT id FROM timeline_tracks WHERE project_id = ? AND track_type = ? ORDER BY order_index ASC LIMIT 1', [project.id, 'background'])
+    )[0]
+    await insertProjectOwned(project.id, runToken, 'timeline_clips', {
+      id: uuidv4(),
+      project_id: project.id,
+      track_id: bgTrack?.id || null,
+      clip_type: 'background',
+      asset_id: replacement.id,
+      order_index: 0,
+      start_at_sec: 0,
+      in_sec: 0,
+      out_sec: totalDuration,
+      speed: 1.0,
+      volume: 1.0,
+      meta: JSON.stringify({ fit: 'cover', loop: true, muted: true, name: replacement.name }),
+    })
+  }
 
   // Update target_duration_sec
   if (runToken) {

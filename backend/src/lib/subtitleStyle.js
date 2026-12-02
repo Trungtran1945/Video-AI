@@ -20,7 +20,11 @@ export const DEFAULT_SUBTITLE_STYLE = Object.freeze({
 })
 
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n))
-const num = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback)
+const num = (v, fallback) => (
+  (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) && Number.isFinite(Number(v))
+    ? Number(v)
+    : fallback
+)
 const hex = (v, fallback) => (/^#[0-9a-fA-F]{6}$/.test(String(v || '')) ? String(v).toUpperCase() : fallback)
 
 export function normalizeSubtitleStyle(input) {

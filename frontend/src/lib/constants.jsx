@@ -16,6 +16,8 @@ export const STATUS_LABELS = {
   server_busy: { label: 'Máy chủ bận', color: 'bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-500/25', dot: 'bg-amber-500' },
   rate_limited: { label: 'Giới hạn tần suất', color: 'bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-500/25', dot: 'bg-amber-500' },
 };
+
+export const YOUTUBE_UNVERIFIED_MAX_DURATION_SEC = 15 * 60;
   
   export const STAGE_LABELS = {
     // SUMMARY pipeline

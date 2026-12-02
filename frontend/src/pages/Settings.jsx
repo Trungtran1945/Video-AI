@@ -11,6 +11,8 @@ import { useToast } from '@/components/ui/use-toast';
 import SubtitleStyleDialog from '@/components/SubtitleStyleDialog';
 import { normalizeSubtitleStyle } from '@/lib/subtitleStyle';
 
+const pct = (n) => Math.round(Number(n || 0) * 1000) / 10;
+
 const YOUTUBE_ERROR_MESSAGES = {
   oauth_denied: 'Bạn đã từ chối cấp quyền truy cập tài khoản YouTube.',
   invalid_state: 'Phiên xác thực không hợp lệ hoặc đã hết hạn.',
@@ -77,7 +79,8 @@ export default function Settings() {
     setSaving(true);
     setSavedSuccess(false);
     try {
-      await settingsApi.update(form);
+      const updated = await settingsApi.update(form);
+      if (updated) setSettings(updated);
       setSavedSuccess(true);
       toast({
         title: 'Đã lưu cấu hình',
@@ -259,7 +262,10 @@ export default function Settings() {
             <div className="space-y-1.5 text-xs">
               <div className="flex items-center gap-2">
                 <span className="text-muted-foreground">Font:</span>
-                <span className="font-medium text-foreground">{globalSubtitleStyle.fontFamily} · {globalSubtitleStyle.fontSize}px · {globalSubtitleStyle.bold ? 'Đậm' : 'Thường'}</span>
+                <span className="font-medium text-foreground">
+                  {globalSubtitleStyle.fontFamily} · {globalSubtitleStyle.fontSize}px · {globalSubtitleStyle.bold ? 'Đậm' : 'Thường'}
+                  {globalSubtitleStyle.italic ? ' · Nghiêng' : ''}
+                </span>
               </div>
               <div className="flex items-center gap-3">
                 <span className="flex items-center gap-1.5 text-muted-foreground">
@@ -272,6 +278,11 @@ export default function Settings() {
                   <span className="inline-block h-4 w-4 rounded border border-border" style={{ backgroundColor: globalSubtitleStyle.backgroundColor }} />
                   <span className="font-mono text-foreground">{globalSubtitleStyle.backgroundColor}</span>
                 </span>
+              </div>
+              <div className="text-muted-foreground">
+                Vị trí: <span className="font-mono text-foreground">{pct(globalSubtitleStyle.box.x)}% / {pct(globalSubtitleStyle.box.y)}%</span>
+                {' · '}
+                Kích thước: <span className="font-mono text-foreground">{pct(globalSubtitleStyle.box.w)}% × {pct(globalSubtitleStyle.box.h)}%</span>
               </div>
               <p className="text-[11px] text-muted-foreground">Dự án đã có kiểu riêng vẫn giữ nguyên; bạn có thể chỉnh riêng trong từng dự án.</p>
             </div>
@@ -291,8 +302,8 @@ export default function Settings() {
           initialStyle={settings?.default_subtitle_style}
           onSave={async (style) => {
             const updated = await settingsApi.update({ default_subtitle_style: style });
-            setSettings(updated);
-            setForm(updated);
+            if (updated) setSettings(updated);
+            setForm((f) => ({ ...f, default_subtitle_style: updated?.default_subtitle_style ?? style }));
           }}
         />
 

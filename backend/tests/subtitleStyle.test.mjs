@@ -35,6 +35,24 @@ const eq = (a, b, m) => assert(JSON.stringify(a) === JSON.stringify(b), `${m} (g
     fontColor: '#FFFFFF', backgroundColor: '#000000',
     box: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 },
   }, 'invalid fields are rejected and box is clamped inside frame')
+
+  eq(normalizeSubtitleStyle({
+    fontSize: null,
+    box: { x: '', y: null, w: false, h: '   ' },
+  }), {
+    fontFamily: 'Arial', bold: true, italic: false, fontSize: 42,
+    fontColor: '#FFFFFF', backgroundColor: '#000000',
+    box: { x: 0.075, y: 0.83, w: 0.85, h: 0.14 },
+  }, 'null, empty string, whitespace, and boolean numeric fields fallback to defaults')
+
+  eq(normalizeSubtitleStyle({
+    fontSize: '',
+    box: { x: 0, y: 0.5, w: true, h: 0.25 },
+  }), {
+    fontFamily: 'Arial', bold: true, italic: false, fontSize: 42,
+    fontColor: '#FFFFFF', backgroundColor: '#000000',
+    box: { x: 0, y: 0.5, w: 0.85, h: 0.25 },
+  }, 'empty fontSize and boolean width fallback cleanly while preserving 0 coordinate')
 }
 
 // 2. ASS colours are AABBGGRR — a wrong channel order would swap red and blue.

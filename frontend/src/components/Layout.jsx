@@ -12,7 +12,6 @@ import {
 
 const navItems = [
   { label: 'Bảng điều khiển', path: '/dashboard', icon: LayoutDashboard },
-  { label: 'Media Composer', path: '/composer', icon: Clapperboard },
   { label: 'Tạo dự án mới', path: '/projects/new', icon: FolderPlus },
   { label: 'Danh sách dự án', path: '/projects', icon: FolderKanban },
   { label: 'Hàng đợi xử lý', path: '/queue', icon: ListOrdered },
@@ -31,7 +30,9 @@ const adminItems = [
   { label: 'Quản trị hệ thống', path: '/admin', icon: ShieldCheck },
 ];
 
-const allRoutes = [...navItems, ...settingsItems, ...adminItems];
+// Composer vẫn giữ route + breadcrumb (mở từ wizard tạo dự án), nhưng không còn nút riêng trên sidebar.
+const composerRoute = { label: 'Media Composer', path: '/composer', icon: Clapperboard };
+const allRoutes = [...navItems, composerRoute, ...settingsItems, ...adminItems];
 
 export default function Layout({ children }) {
   const location = useLocation();

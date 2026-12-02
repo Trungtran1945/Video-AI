@@ -16,6 +16,8 @@ import {
   Unlock,
   Grid,
   Sparkles,
+  Save,
+  Loader2,
 } from 'lucide-react';
 import { useTimelineStore } from '../timeline/timelineStore';
 import { resolveStorageUrl, getMediaThumbnailUrl, isMediaVideo } from '@/lib/apiBase';
@@ -38,6 +40,9 @@ export default function ClipInspector({
   onUpdateClip,
   onDeleteClip,
   onSetBackground,
+  onSave,
+  onOpenChange,
+  saving = false,
 }) {
   const { deleteClip } = useTimelineStore();
 
@@ -743,8 +748,24 @@ export default function ClipInspector({
 
       </div>
 
-      {/* Delete Clip Footer */}
-      <div className="p-3 border-t border-border bg-muted/20">
+      {/* Save / Delete Clip Footer */}
+      <div className="p-3 border-t border-border bg-muted/20 space-y-2">
+        {onSave && (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={async () => {
+              try {
+                await onSave?.();
+                onOpenChange?.(false);
+              } catch (_) { /* parent đã hiện toast lỗi */ }
+            }}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+          >
+            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+            <span>{saving ? 'Đang lưu...' : 'Lưu thay đổi'}</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={handleDelete}

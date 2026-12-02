@@ -9,7 +9,7 @@ import SubtitleStyleDialog from '@/components/SubtitleStyleDialog';
 import { useTimelineStore } from '@/components/timeline';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowLeft, FileText, Video, Mic, Captions, CheckCircle, Loader2, Circle, AlertCircle, AlertTriangle, Play, Pause, Download, RotateCcw, Scissors, Sparkles, Combine, Film, Trash2, FileAudio, Languages, AudioLines, XCircle, Clock, Search, Volume2, ArrowDownToLine, Info, BookOpen, Plus, Zap, Save, Youtube, ExternalLink, Pencil, Copy, ChevronDown, ChevronUp, EyeOff, SlidersHorizontal, Check, X, Settings2 } from 'lucide-react';
-import { STAGE_LABELS, SCRIPT_STAGES, COMPOSER_STAGES, StatusBadge, formatDate, LANGUAGE_LABELS, STYLE_LABELS, VOICE_PROVIDER_LABELS, MODE_LABELS, SOURCE_LANGUAGES, TARGET_LANGUAGES, AUDIO_MODE_LABELS, ACTIVE_STATUSES as SHARED_ACTIVE_STATUSES, isCompletedStatus } from '@/lib/constants';
+import { STAGE_LABELS, SCRIPT_STAGES, COMPOSER_STAGES, StatusBadge, formatDate, LANGUAGE_LABELS, STYLE_LABELS, VOICE_PROVIDER_LABELS, MODE_LABELS, SOURCE_LANGUAGES, TARGET_LANGUAGES, AUDIO_MODE_LABELS, ACTIVE_STATUSES as SHARED_ACTIVE_STATUSES, isCompletedStatus, YOUTUBE_UNVERIFIED_MAX_DURATION_SEC } from '@/lib/constants';
 import { friendlyJobError } from '@/lib/providerErrorMessage';
 import { resolveStorageUrl, appendCacheBuster, getMediaDownloadUrl, downloadMedia, isMediaVideo } from '@/lib/apiBase';
 import { useJobEvents } from '@/hooks/useJobEvents';
@@ -150,6 +150,7 @@ export default function ProjectDetail() {
   const [composerTracks, setComposerTracks] = useState([]);
   const [_composerClips, setComposerClips] = useState([]);
   const [savingComposerTimeline, setSavingComposerTimeline] = useState(false);
+  const [savingAssetSettings, setSavingAssetSettings] = useState(false);
   const [arrangingTimeline, setArrangingTimeline] = useState(false);
   const [confirmResetTimeline, setConfirmResetTimeline] = useState(false);
   const [resettingTimeline, setResettingTimeline] = useState(false);
@@ -1198,6 +1199,32 @@ export default function ProjectDetail() {
     }
   };
 
+  const handleSaveAssetSettings = async () => {
+    if (savingAssetSettings) return;
+    setSavingAssetSettings(true);
+    try {
+      await projectsApi.saveTimeline(id, {
+        tracks: storeTracks && storeTracks.length > 0 ? storeTracks : composerTracks,
+        clips: storeClips,
+      });
+      setStoreIsDirty(false);
+      await load();
+      toast({
+        title: 'Đã lưu cài đặt tài nguyên',
+        description: 'Thay đổi trên clip này đã được lưu vào dự án.',
+      });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Lưu thay đổi thất bại',
+        description: err?.response?.data?.message || err.message,
+      });
+      throw err;
+    } finally {
+      setSavingAssetSettings(false);
+    }
+  };
+
   const handleRenderComposerVideo = async () => {
     try {
       setSavingComposerTimeline(true);
@@ -1496,6 +1523,9 @@ export default function ProjectDetail() {
     try {
       const res = await projectsApi.getAssets(id);
       setComposerAssets(normalizeAssets(res));
+      // Xoá asset cũng xoá clip liên quan ở DB — đồng bộ lại timeline để không
+      // giữ clip stale (trừ khi đang có chỉnh sửa chưa lưu trên store).
+      if (!storeIsDirty) await load();
     } catch (err) {
       console.error('Refresh assets error:', err);
     }
@@ -2137,6 +2167,8 @@ export default function ProjectDetail() {
             onInsertSound={handleInsertAppearanceSound}
             onOpenOcr={setOcrAsset}
             onAssetsRefresh={handleRefreshAssets}
+            onSave={handleSaveAssetSettings}
+            saving={savingAssetSettings}
           />
 
           {/* Cài đặt riêng cho video/audio/nền — inspector nằm trong dialog, không chiếm ngoài trang */}
@@ -2151,6 +2183,9 @@ export default function ProjectDetail() {
                   assets={composerAssets}
                   onUpdateClip={(id, upd) => updateStoreClip(id, upd)}
                   onDeleteClip={(id) => { deleteStoreClip(id); setAssetDialogClipId(null); }}
+                  onSave={handleSaveAssetSettings}
+                  onOpenChange={(v) => { if (!v) setAssetDialogClipId(null); }}
+                  saving={savingAssetSettings}
                 />
               </div>
             </DialogContent>
@@ -4159,6 +4194,14 @@ function YoutubePublishDialog({ project, open, onClose, toast, onPublished }) {
             ✕
           </button>
         </div>
+
+        {(project?.output?.duration_sec || 0) > YOUTUBE_UNVERIFIED_MAX_DURATION_SEC && (
+          <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
+            Video dài hơn 15 phút. YouTube chỉ giữ video như vậy nếu kênh đã xác minh — hãy xác minh tại{' '}
+            <a className="underline" href="https://www.youtube.com/verify" target="_blank" rel="noreferrer">youtube.com/verify</a>{' '}
+            trước khi đăng.
+          </p>
+        )}
 
         {checking ? (
           <div className="py-8 flex flex-col items-center justify-center gap-2 text-muted-foreground">

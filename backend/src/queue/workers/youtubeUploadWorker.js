@@ -15,8 +15,13 @@ import { outputIsStale } from '../../services/outputService.js'
 // token) is never persisted.
 
 const LEASE_MS = 10 * 60 * 1000
-const PROCESSING_POLL_MS = 30 * 1000
-const MAX_PROCESSING_POLLS = 40
+export const YOUTUBE_UPLOAD_LIMITS = {
+  chunkTimeoutMs: Number(process.env.YOUTUBE_UPLOAD_CHUNK_TIMEOUT_MS || 300_000),
+  maxProcessingPolls: Number(process.env.YOUTUBE_MAX_PROCESSING_POLLS || 480),
+  pollIntervalMs: 30 * 1000,
+}
+const PROCESSING_POLL_MS = YOUTUBE_UPLOAD_LIMITS.pollIntervalMs
+const MAX_PROCESSING_POLLS = YOUTUBE_UPLOAD_LIMITS.maxProcessingPolls
 const MAX_ATTEMPTS = 6
 const CHUNK_SIZE = 8 * 1024 * 1024 // multiple of 256KB, required by Google
 const RETRY_DELAYS_SEC = [60, 300, 900, 3600, 3600]
@@ -80,6 +85,20 @@ async function transition(id, fromStatus, fields, op) {
     `UPDATE youtube_uploads SET ${sets} WHERE id = ? AND status = ?`,
     [...cols.map((c) => fields[c]), id, fromStatus],
     { op: op || 'youtube.upload.transition' }
+  )
+  return changed === 1
+}
+
+// Keep the lease alive for multi-hour uploads. The claimed_at token ensures a
+// stale worker never renews a row another worker has since claimed.
+async function renewUploadClaim(id, claimedAt, fields, op) {
+  const cols = Object.keys(fields)
+  const sets = cols.map((c) => `${c} = ?`).join(', ')
+  const changed = await runAffected(
+    `UPDATE youtube_uploads SET ${sets}
+     WHERE id = ? AND status = 'uploading' AND claimed_at = ?`,
+    [...cols.map((c) => fields[c]), id, claimedAt],
+    { op: op || 'youtube.upload.renew' }
   )
   return changed === 1
 }
@@ -274,9 +293,10 @@ async function processUpload(row, { client = youtubeClient, now = Date.now } = {
     } catch (err) {
       throw err
     }
-    await updateUpload(row.id, {
+    await renewUploadClaim(row.id, row.claimed_at, {
       upload_session_uri: sessionUri,
       bytes_sent: 0,
+      lease_expires_at: new Date(now() + LEASE_MS).toISOString(),
       updated_at: nowIso,
     }, 'youtube.upload.session')
   }
@@ -310,7 +330,11 @@ async function processUpload(row, { client = youtubeClient, now = Date.now } = {
     throw err
   }
   if (start > 0) {
-    await updateUpload(row.id, { bytes_sent: start, updated_at: nowIso }, 'youtube.upload.resume')
+    await renewUploadClaim(row.id, row.claimed_at, {
+      bytes_sent: start,
+      lease_expires_at: new Date(now() + LEASE_MS).toISOString(),
+      updated_at: nowIso,
+    }, 'youtube.upload.resume')
   }
 
   const maxIterations = Math.min(10_000, Math.ceil(total / CHUNK_SIZE) + 10)
@@ -353,11 +377,13 @@ async function processUpload(row, { client = youtubeClient, now = Date.now } = {
     const acknowledged = parseRangeEnd(result.range)
     start = acknowledged !== null ? acknowledged : end + 1
     const progress = Math.min(80, 20 + Math.floor((60 * start) / total))
-    await updateUpload(row.id, {
+    const renewed = await renewUploadClaim(row.id, row.claimed_at, {
       bytes_sent: start,
       progress,
+      lease_expires_at: new Date(now() + LEASE_MS).toISOString(),
       updated_at: new Date(now()).toISOString(),
     }, 'youtube.upload.progress')
+    if (!renewed) return // claim lost or cancelled — stop uploading immediately
   }
   const err = new Error('YOUTUBE_UPLOAD_INCOMPLETE')
   err.code = 'YOUTUBE_UPLOAD_INCOMPLETE'
@@ -442,7 +468,8 @@ async function claimDue(nowMs = Date.now()) {
     if (!row) return null
     const changed = await tx.runAffected(
       `UPDATE youtube_uploads
-       SET status = 'uploading', claimed_at = ?, lease_expires_at = ?,
+       SET status = CASE WHEN status = 'processing' THEN 'processing' ELSE 'uploading' END,
+           claimed_at = ?, lease_expires_at = ?,
            attempts = COALESCE(attempts, 0) + 1, updated_at = ?
        WHERE id = ? AND status = ?`,
       [nowIso, leaseIso, nowIso, row.id, row.status]

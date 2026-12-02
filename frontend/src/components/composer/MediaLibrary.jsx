@@ -32,6 +32,7 @@ const TABS = [
   { id: 'background', label: 'Nền', icon: Layers },
   { id: 'video', label: 'Video', icon: Video },
   { id: 'image', label: 'Hình ảnh', icon: ImageIcon },
+  { id: 'meme', label: 'Meme', icon: Sparkles },
   { id: 'voiceover', label: 'Giọng đọc', icon: Mic },
   { id: 'music', label: 'Nhạc nền', icon: Music },
 ];
@@ -60,11 +61,23 @@ export default function MediaLibrary({
     ? assets
     : (assets?.assets && Array.isArray(assets.assets) ? assets.assets : []);
 
+  // Meme là góc nhìn lọc trên ảnh/video đã có — không tạo kind mới (backend
+  // timeline chỉ chấp nhận clip image/video, không có clip "meme").
+  const isMemeAsset = (a) => Boolean(
+    a.kind !== 'background' && (
+      a.kind === 'image' || a.kind === 'video' ||
+      a.mimeType?.startsWith('image/') || a.mime_type?.startsWith('image/') ||
+      a.mimeType?.startsWith('video/') || a.mime_type?.startsWith('video/') ||
+      isMediaVideo(a)
+    )
+  );
+
   const filteredAssets = safeAssets.filter(Boolean).filter((a) => {
     if (activeTab === 'all') return true;
     if (activeTab === 'background') return a.kind === 'background';
     if (activeTab === 'video') return a.kind === 'video';
     if (activeTab === 'image') return a.kind === 'image';
+    if (activeTab === 'meme') return isMemeAsset(a);
     if (activeTab === 'voiceover') return a.kind === 'voiceover';
     if (activeTab === 'music') return a.kind === 'music' || a.kind === 'bgm';
     return true;
@@ -75,6 +88,7 @@ export default function MediaLibrary({
     if (tabId === 'background') return safeAssets.filter((a) => a.kind === 'background').length;
     if (tabId === 'video') return safeAssets.filter((a) => a.kind === 'video').length;
     if (tabId === 'image') return safeAssets.filter((a) => a.kind === 'image').length;
+    if (tabId === 'meme') return safeAssets.filter(isMemeAsset).length;
     if (tabId === 'voiceover') return safeAssets.filter((a) => a.kind === 'voiceover').length;
     if (tabId === 'music') return safeAssets.filter((a) => a.kind === 'music' || a.kind === 'bgm').length;
     return 0;
@@ -82,7 +96,7 @@ export default function MediaLibrary({
 
   const getAcceptType = () => {
     if (activeTab === 'image') return 'image/*';
-    if (activeTab === 'background') return 'image/*,video/*';
+    if (activeTab === 'background' || activeTab === 'meme') return 'image/*,video/*';
     if (activeTab === 'video') return 'video/*';
     if (activeTab === 'voiceover' || activeTab === 'music') return 'audio/*';
     if (activeTab === 'all') return 'image/*,video/*,audio/*';
@@ -120,7 +134,8 @@ export default function MediaLibrary({
     setUploading(true);
     try {
       let uploadKind = activeTab;
-      if (activeTab === 'all') uploadKind = 'all';
+      // Meme nhận cả ảnh lẫn video trong cùng một lần chọn: để backend tự detect kind.
+      if (activeTab === 'all' || activeTab === 'meme') uploadKind = 'all';
 
       const totalBytes = files.reduce((acc, f) => acc + (f.size || 0), 0) || 1;
       const smallTotal = files
