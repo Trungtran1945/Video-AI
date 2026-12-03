@@ -54,8 +54,14 @@ export function friendlyJobError(raw) {
     if (/MISSING_TTS_AUDIO/i.test(msg)) {
       return 'Thiếu file âm thanh lồng tiếng cho một số câu — Vui lòng nhấn Thử lại ở bước Lồng tiếng (dub.ttsAlign) để tạo bổ sung.'
     }
+    // number mismatch phải được xử lý TRƯỚC SEMANTIC_BLOCK vì message luôn mang
+    // cả hai (dạng "[SEMANTIC_BLOCK] ... number mismatch (8→)").
+    if (/number mismatch/i.test(msg)) {
+      const m = msg.match(/number mismatch \(([^)]*)\)/i)
+      return `Bản dịch làm mất hoặc đổi chữ số (${m ? m[1] : 'số không khớp'}). Mở tab Transcript, tìm đúng câu theo số thứ tự + nội dung gốc trong thông báo, rồi ghi lại chữ số dạng digit (vd: 8, không viết "tám"). Sau đó nhấn Chạy lại.`
+    }
     if (/SEMANTIC_BLOCK/i.test(msg)) {
-      return 'Bản dịch có câu vi phạm quy tắc ngữ nghĩa hoặc lỗi nặng — Vui lòng mở tab Transcript kiểm tra và sửa câu lỗi trước khi xuất video.'
+      return 'Bản dịch có câu vi phạm quy tắc ngữ nghĩa hoặc lỗi nặng (lỗi kèm số thứ tự và nội dung gốc) — Vui lòng mở tab Transcript sửa đúng câu đó rồi Chạy lại.'
     }
     if (/UNTRANSLATED_SEGMENTS/i.test(msg)) {
       return 'Còn câu chưa có bản dịch — Vui lòng bổ sung bản dịch trong tab Transcript rồi bấm Chạy lại.'

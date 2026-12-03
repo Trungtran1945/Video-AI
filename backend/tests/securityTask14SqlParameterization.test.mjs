@@ -47,15 +47,17 @@ async function run() {
     assert.strictEqual(assertValidTable('projects'), 'projects')
     assert.strictEqual(assertValidTable('settings'), 'settings')
     assert.strictEqual(assertValidTable('cloudinary_assets'), 'cloudinary_assets')
-    assert.strictEqual(assertValidTable('media_migration_manifest'), 'media_migration_manifest')
     assert.strictEqual(assertValidTable('  Projects  '), 'projects')
-    assert.strictEqual(ALLOWED_TABLES.size, 34)
+    assert.strictEqual(ALLOWED_TABLES.size, 31)
   })
 
   test('assertValidTable rejects unauthorized or non-existent tables', () => {
     assert.throws(() => assertValidTable('non_existent_table'), /Invalid or unauthorized table name/)
     assert.throws(() => assertValidTable('pg_shadow'), /Invalid or unauthorized table name/)
     assert.throws(() => assertValidTable('information_schema.tables'), /Invalid or unauthorized table name/)
+    assert.throws(() => assertValidTable('media_migration_manifest'), /Invalid or unauthorized table name/)
+    assert.throws(() => assertValidTable('otp_codes'), /Invalid or unauthorized table name/)
+    assert.throws(() => assertValidTable('ocr_regions'), /Invalid or unauthorized table name/)
   })
 
   await asyncTest('CRUD functions reject SQL injection payloads in table name', async () => {

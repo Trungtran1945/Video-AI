@@ -1,183 +1,89 @@
-// Production runtime smoke: actual server boot with NODE_ENV=production,
-// strong ephemeral secrets, ephemeral PORT=0 (no fixed port).
-// Production requires Redis (server.js fail-fast). When a Docker daemon is
-// available the test boots an ephemeral redis (localhost-only publish) and
-// verifies /health + /ready with real connected semantics. Without Docker
-// the full boot is BLOCKED and only the Redis fail-fast is asserted.
-// Uses ephemeral CI secrets only — never real secrets.
-// Run: node backend/tests/productionRuntimeSmoke.test.mjs
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createSmokeProject } from './support/isolatedCompose.mjs'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const backendRoot = path.join(__dirname, '..')
-const repoRoot = path.join(backendRoot, '..')
-
-let failures = 0
-function assert(cond, msg) {
-  if (cond) console.log('PASS:', msg)
-  else { failures++; console.error('FAIL:', msg) }
+const backendRoot = fileURLToPath(new URL('../', import.meta.url))
+const hasDocker = spawnSync('docker', ['info'], { encoding: 'utf8' }).status === 0
+const project = hasDocker ? createSmokeProject() : null
+const runnerDb = process.env.TEST_DATABASE_URL || (process.env.RUN_TESTS_RUNNER === '1' && process.env.DATABASE_URL)
+if (!project && !runnerDb) {
+  console.log('BLOCKED: Docker or a dedicated test database is required to probe production startup')
+  process.exit(0)
 }
 
-const strong = (s) => `${s}-0123456789abcdef0123456789abcdef0123456789abcdef`
-
-function dockerOk() {
-  try {
-    const r = spawnSync('docker', ['info'], { cwd: repoRoot, encoding: 'utf8' })
-    return r.status === 0
-  } catch (_) {
-    return false
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'videoai-boot-'))
+let child
+try {
+  let databaseUrl = runnerDb
+  let redisPort = 1
+  if (project) {
+    const up = project.compose('up', '-d', '--wait', '--wait-timeout', '90', 'postgres', 'redis')
+    if (up.status !== 0) throw new Error('Isolated PostgreSQL/Redis startup failed')
+    databaseUrl = 'postgresql://video_ai_user:' + project.password + '@127.0.0.1:' + project.port('postgres', 5432) + '/video_ai_test'
+    redisPort = project.port('redis', 6379)
   }
-}
-
-function waitForRedisHealthy(timeoutMs = 60000) {
-  const start = Date.now()
-  return (async () => {
-    for (;;) {
-      try {
-        const r = spawnSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.redis-host.yml', 'ps', 'redis', '--format', 'json'], { cwd: repoRoot, encoding: 'utf8' })
-        const txt = String(r.stdout || '').trim()
-        if (txt && (txt.includes('healthy') || txt.includes('running'))) return true
-        // Fallback: exec ping
-        const p = spawnSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.redis-host.yml', 'exec', '-T', 'redis', 'redis-cli', 'ping'], { cwd: repoRoot, encoding: 'utf8' })
-        if (p.status === 0 && String(p.stdout).includes('PONG')) return true
-      } catch (_) {}
-      if (Date.now() - start > timeoutMs) return false
-      await new Promise((r) => setTimeout(r, 2000))
-    }
-  })()
-}
-
-async function bootProdServer({ redisHost, redisPort }) {
-  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vidai-prod-runtime-'))
   const env = {
-    ...process.env,
-    STORAGE_DIR: path.join(tmpRoot, 'storage'),
-    NODE_ENV: 'production',
-    PORT: '0',
-    JWT_ACCESS_SECRET: strong('access'),
-    JWT_REFRESH_SECRET: strong('refresh'),
-    MASTER_KEY: strong('master'),
-    CORS_ORIGINS: 'https://app.example.com',
+    ...process.env, NODE_ENV: 'production', PORT: '0', STORAGE_DIR: tmp, STORAGE_PROVIDER: 'local',
+    DATABASE_URL: databaseUrl, REDIS_URL: '', REDIS_TLS: 'false', REDIS_PASSWORD: '', REDIS_HOST: '127.0.0.1',
+    REDIS_PORT: String(redisPort), JWT_ACCESS_SECRET: randomBytes(32).toString('hex'),
+    JWT_REFRESH_SECRET: randomBytes(32).toString('hex'), MASTER_KEY: randomBytes(32).toString('hex'),
+    STRICT_SECRETS: 'true', CORS_ORIGINS: 'https://app.example.com', ADMIN_EMAIL: '', ADMIN_PASSWORD: '',
+    SMTP_HOST: '', SMTP_USER: '', SMTP_PASSWORD: '',
   }
-  if (redisHost) env.REDIS_HOST = redisHost
-  if (redisPort) env.REDIS_PORT = String(redisPort)
-  const child = spawn(process.execPath, ['server.js'], { cwd: backendRoot, env, stdio: ['ignore', 'pipe', 'pipe'] })
-  return { child, tmpRoot }
-}
-
-const hasDocker = dockerOk()
-let redisStartedByUs = false
-
-if (hasDocker) {
-  console.log('PASS: docker daemon available — starting ephemeral redis for production boot')
-  const up = spawnSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.redis-host.yml', 'up', '-d', 'redis'], { cwd: repoRoot, encoding: 'utf8' })
-  if (up.status !== 0) {
-    console.log(`BLOCKED: could not start ephemeral redis — ${String(up.stderr).slice(0, 500)}`)
+  child = spawn(process.execPath, ['server.js'], { cwd: backendRoot, env, stdio: ['ignore', 'pipe', 'pipe'] })
+  let output = ''
+  child.stdout.on('data', chunk => { output += chunk })
+  child.stderr.on('data', chunk => { output += chunk })
+  const until = Date.now() + 45000
+  let port = 0
+  while (child.exitCode === null && !port && Date.now() < until) {
+    await delay(200)
+    port = Number(output.match(/Backend running at http:\/\/localhost:(\d+)/)?.[1] || 0)
+  }
+  if (!project) {
+    assert.notEqual(child.exitCode, null, 'production without Redis must exit')
+    assert.notEqual(child.exitCode, 0)
+    assert.match(output, /Redis unavailable|FATAL/)
+    console.log('PASS: production startup fails without Redis; full boot BLOCKED without Docker')
   } else {
-    redisStartedByUs = true
-    const healthy = await waitForRedisHealthy(60000)
-    assert(healthy, 'ephemeral redis healthy before production boot')
-  }
-} else {
-  console.log('BLOCKED: docker daemon unavailable — production full boot NOT VERIFIED (will assert Redis fail-fast only)')
-}
-
-if (hasDocker && redisStartedByUs) {
-  // Full production boot with Redis → expect connected.
-  const { child, tmpRoot } = await bootProdServer({ redisHost: '127.0.0.1', redisPort: 6379 })
-  let out = ''
-  let actualPort = 0
-  child.stdout.on('data', (d) => {
-    out += String(d)
-    const m = out.match(/Backend running at http:\/\/localhost:(\d+)/)
-    if (m) actualPort = Number(m[1])
-  })
-  child.stderr.on('data', (d) => { out += String(d) })
-  const waitFor = async (fn, timeoutMs) => {
-    const start = Date.now()
-    for (;;) {
-      try {
-        const v = await fn()
-        if (v) return v
-      } catch (_) {}
-      if (Date.now() - start > timeoutMs) throw new Error('timeout waiting for boot')
-      await new Promise((r) => setTimeout(r, 200))
+    assert.ok(port > 0 && port <= 65535, 'production boot must report an ephemeral port')
+    const origin = 'http://127.0.0.1:' + port
+    const options = { headers: { 'x-forwarded-proto': 'https' }, redirect: 'error' }
+    const healthResponse = await fetch(origin + '/health', options)
+    const health = await healthResponse.json()
+    assert.equal(healthResponse.status, 200)
+    assert.equal(health.database?.persistenceState, 'HEALTHY')
+    assert.equal(health.redis, 'connected')
+    assert.equal(health.bullmq, 'available')
+    const readyResponse = await fetch(origin + '/ready', options)
+    const ready = await readyResponse.json()
+    assert.equal(readyResponse.status, 200)
+    assert.equal(ready.ready, true)
+    assert.equal(ready.database?.persistenceState, 'HEALTHY')
+    assert.equal(ready.redis, 'connected')
+    for (const directory of ['uploads', 'outputs', 'tmp']) {
+      assert.ok(fs.statSync(path.join(tmp, directory)).isDirectory(), 'production boot initializes ' + directory)
     }
+    console.log('PASS: production startup, storage, health and readiness with isolated PostgreSQL and Redis')
   }
+} finally {
   try {
-    await waitFor(() => (actualPort > 0 ? actualPort : null), 30000)
-    assert(actualPort > 0 && actualPort < 65536, `production boot reports ephemeral port (got ${actualPort})`)
-    assert(actualPort !== 32279, 'no fixed test port in use')
-
-    const fetchWithFallback = async (path) => {
-      const headers = { 'x-forwarded-proto': 'https' }
-      try {
-        const r = await fetch(`http://127.0.0.1:${actualPort}${path}`, { headers })
-        if (r.ok || r.status === 503) return r
-      } catch (_) {}
-      return fetch(`http://localhost:${actualPort}${path}`, { headers })
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit')
+      child.kill('SIGTERM')
+      await Promise.race([exited, delay(2000)])
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      await exited
     }
-
-    const health = await waitFor(async () => {
-      const r = await fetchWithFallback('/health')
-      if (!r.ok && r.status !== 503) return null
-      return r.json()
-    }, 30000)
-    assert(health?.database?.persistenceState === 'HEALTHY', `production /health persistenceState HEALTHY (got ${health?.database?.persistenceState})`)
-    assert(health?.redis === 'connected', `production /health redis connected with ephemeral redis (got ${health?.redis})`)
-    assert(health?.bullmq === 'available', `production /health bullmq available (got ${health?.bullmq})`)
-    assert(fs.existsSync(path.join(tmpRoot, 'storage')), 'storage initialized on production boot')
-
-    const readyRes = await fetchWithFallback('/ready')
-    const ready = await readyRes.json()
-    assert(readyRes.status === 200 && ready?.ready === true, `production /ready 200 ready:true (got ${readyRes.status}/${ready?.ready})`)
-    assert(ready?.database?.persistenceState === 'HEALTHY', `production /ready persistenceState HEALTHY (got ${ready?.database?.persistenceState})`)
-    assert(ready?.redis === 'connected', `production /ready redis connected (got ${ready?.redis})`)
-  } catch (e) {
-    failures++
-    console.error('FAIL: production boot probe threw —', e?.message || e)
-    console.error('--- server output ---\n' + out.slice(-3000))
   } finally {
-    child.kill('SIGTERM')
-    await new Promise((r) => setTimeout(r, 1500))
-    try { child.kill('SIGKILL') } catch (_) {}
-    try { fs.rmSync(tmpRoot, { recursive: true, force: true }) } catch {}
-    if (redisStartedByUs) {
-      spawnSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.redis-host.yml', 'stop', 'redis'], { cwd: repoRoot, encoding: 'utf8' })
-      spawnSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'docker-compose.redis-host.yml', 'rm', '-f', '-v', 'redis'], { cwd: repoRoot, encoding: 'utf8' })
-      console.log('PASS: ephemeral redis cleaned (stop + rm)')
-    }
-  }
-} else {
-  // No Docker: verify production fail-fast without Redis (correct behavior),
-  // full boot stays BLOCKED.
-  const { child, tmpRoot } = await bootProdServer({})
-  let out = ''
-  child.stdout.on('data', (d) => { out += String(d) })
-  child.stderr.on('data', (d) => { out += String(d) })
-  const exited = await new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(null), 20000)
-    child.on('exit', (code) => {
-      clearTimeout(timer)
-      resolve(code)
-    })
-  })
-  try {
-    assert(exited !== 0 && exited !== null, `production without Redis fail-fast exits non-zero (got ${exited})`)
-    assert(out.includes('Redis unavailable') || out.includes('FATAL'), 'production without Redis logs Redis FATAL diagnostic')
-    console.log('NOT VERIFIED: production full boot (/health connected) requires Docker redis')
-  } catch (e) {
-    failures++
-    console.error('FAIL:', e?.message || e)
-  } finally {
-    try { child.kill('SIGKILL') } catch (_) {}
-    try { fs.rmSync(tmpRoot, { recursive: true, force: true }) } catch {}
+    fs.rmSync(tmp, { recursive: true, force: true })
+    project?.close()
   }
 }
-
-console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`)
-process.exit(failures === 0 ? 0 : 1)

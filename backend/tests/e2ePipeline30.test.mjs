@@ -77,7 +77,7 @@ globalThis.fetch = async (url, opts) => {
   return mkRes({ ok: true, status: 200, json: { status: 'error', error: 'not found' } })
 }
 
-// Setup project with 30 transcript segments + 1 bbox region
+// Setup project with 30 transcript segments
 const userId = 'ue2e', projectId = 'pe2e'
 await run('INSERT OR IGNORE INTO settings (user_id, active_llm_provider, active_translate_provider) VALUES (?, ?, ?)',
   [userId, 'gemini', 'google_translate'])
@@ -87,9 +87,6 @@ for (let i = 0; i < 30; i++) {
   await run('INSERT INTO transcript_segments (id, project_id, index_num, start_sec, end_sec, text) VALUES (?, ?, ?, ?, ?, ?)',
     [`e2e_seg_${i}`, projectId, i, i * 2, i * 2 + 1.8, SOURCES[i]])
 }
-await run('INSERT INTO ocr_regions (id, project_id, start_sec, end_sec, ratio_x, ratio_y, ratio_w, ratio_h, source, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  ['e2e_rg', projectId, 0, 60, 0.1, 0.7, 0.8, 0.2, 'MANUAL', 'APPROVED'])
-
 const project = (await query('SELECT * FROM projects WHERE id = ?', [projectId]))[0]
 const ctx = { project, job: { id: 'jobe2e' }, setProgress: () => {}, signal: undefined }
 

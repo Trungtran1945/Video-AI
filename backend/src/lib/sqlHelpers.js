@@ -1,5 +1,5 @@
 /**
- * Canonical whitelist of all 34 valid application tables in Video_AI.
+ * Canonical whitelist of all 31 valid application tables in Video_AI.
  * Protects against dynamic table injection in raw queries and CRUD helpers.
  */
 export const ALLOWED_TABLES = new Set([
@@ -17,12 +17,10 @@ export const ALLOWED_TABLES = new Set([
   'transcript_segments',
   'audios',
   'subtitles',
-  'ocr_regions',
   'upload_sessions',
   'style_presets',
   'email_otps',
   'reset_tokens',
-  'otp_codes',
   'provider_logs',
   'provider_rate_limits',
   'provider_cache',
@@ -36,7 +34,6 @@ export const ALLOWED_TABLES = new Set([
   'youtube_uploads',
   'schema_migrations',
   'cloudinary_assets',
-  'media_migration_manifest',
 ])
 
 /**

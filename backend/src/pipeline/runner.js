@@ -86,6 +86,20 @@ export function isValidationError(err) {
   return msg.startsWith('TRANSLATE_NEEDS_REVIEW:') || msg.startsWith('BLOCK_RENDER:')
 }
 
+// Render-time validation gate. Keeps the machine-readable BLOCK_RENDER prefix,
+// includes each error CODE so the FE friendly-error branches actually match,
+// and drops the stale "unresolvedDetails" hint (that payload belongs to the
+// dub.translate quarantine, not to a BLOCK_RENDER raised at render).
+export function buildBlockRenderErrorMessage(validation) {
+  const errors = Array.isArray(validation?.errors) ? validation.errors : []
+  const hasDupSubtitle = errors.some((e) => e.code === 'DUPLICATE_SUBTITLE')
+  const dupHint = hasDupSubtitle
+    ? ' (đã tự gộp các câu STT lặp nguyên văn; các câu còn lại khác nhau dấu câu/chữ — kiểm tra transcript, sửa timing/text rồi Chạy lại)'
+    : ''
+  return `BLOCK_RENDER: ${errors.map((e) => `[${e.code}] ${e.message}`).join('; ')}${dupHint}` +
+    ` — sửa segment lỗi rồi Chạy lại (tự resume từ stage chưa hoàn tất; sửa bản dịch trong tab Transcript hoặc PATCH /projects/:id/segments/:segmentId/translation)`
+}
+
 export async function getNextRetryAt(provider) {
   await queryOne(
     `SELECT requests_per_minute FROM provider_rate_limits WHERE provider = ? AND tier = 'free' LIMIT 1`,
@@ -876,13 +890,13 @@ export async function executeStage(project, job, settings, setProgress, results,
         console.warn(`[RenderValidation] warning ${w.code}: ${w.message}`)
       }
       if (!validation.valid) {
-        const hasDupSubtitle = (validation.errors || []).some((e) => e.code === 'DUPLICATE_SUBTITLE')
-        const dupHint = hasDupSubtitle
-          ? ' (đã tự gộp các câu STT lặp nguyên văn; các câu còn lại khác nhau dấu câu/chữ — kiểm tra transcript, sửa timing/text rồi Regenerate)'
-          : ''
-        const errorMsg = `BLOCK_RENDER: ${validation.errors.map(e => e.message).join('; ')}${dupHint}` +
-          ` — sửa segment lỗi rồi Regenerate/Retry (tự chạy lại từ stage lỗi earliest; bản dịch sửa tay qua PATCH /projects/:id/segments/:segmentId/translation, chi tiết ở dub.translate job.result.unresolvedDetails)`
-        await failJob(job, projectId, errorMsg, runToken)
+        // Persist the blocking details so the FE can highlight the exact
+        // segment (by index_num) instead of relying on stale dub.translate
+        // quarantine payload.
+        await updateGenerationJobOwned(projectId, job.id, {
+          result: JSON.stringify({ blockRender: validation }),
+        }, runToken)
+        await failJob(job, projectId, buildBlockRenderErrorMessage(validation), runToken)
         return false
       }
     }

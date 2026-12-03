@@ -44,7 +44,6 @@ erDiagram
     projects ||--o{ scenes : "detects"
     projects ||--o{ script_segments : "structures"
     projects ||--o{ transcript_segments : "transcribes"
-    projects ||--o{ ocr_regions : "masks"
     projects ||--o{ audios : "generates"
     projects ||--o{ subtitles : "formats"
     projects ||--o{ outputs : "renders"
@@ -76,7 +75,9 @@ erDiagram
 
 ## 4. Danh Mục 31 Bảng & Ràng Buộc Khóa Ngoại (Foreign Key Strategy)
 
-Toàn bộ 31 bảng được tổ chức thành 7 phân hệ nghiệp vụ:
+Danh mục đánh số dưới đây là bản ghi lịch sử (trước `005_schema_slim`). Sau tinh gọn còn **31 bảng** (30 bảng định nghĩa trong DDL cộng `schema_migrations` do `schema.js` tạo): `otp_codes`, `ocr_regions` và `media_migration_manifest` đã bị xóa; các mục tương ứng bên dưới chỉ còn giá trị tham khảo. Cơ sở dữ liệu hiện tại xem [từ điển dữ liệu](TU_DIEN_DU_LIEU_POSTGRESQL.md).
+
+Bản ghi lịch sử: Toàn bộ 31 bảng được tổ chức thành 7 phân hệ nghiệp vụ:
 
 ### 4.1. Phân Hệ Người Dùng & Bảo Mật (Users & Security)
 1. **`users`**: Thực thể gốc quản lý danh tính người dùng (`id VARCHAR(64) PRIMARY KEY`, `email UNIQUE`, `password`, `role`).

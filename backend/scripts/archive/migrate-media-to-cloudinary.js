@@ -30,9 +30,9 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { v2 as cloudinary } from 'cloudinary'
-import { getPool } from '../src/db.js'
-import { initSchema } from '../src/db/schema.js'
-import { config } from '../src/config.js'
+import { getPool } from '../../src/db.js'
+import { initSchema } from '../../src/db/schema.js'
+import { config } from '../../src/config.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 

@@ -9,7 +9,18 @@
 {$APP_DOMAIN::80} {
 	log {
 		output stdout
-		format json
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					delete ticket
+					delete token
+					delete code
+					delete state
+				}
+				request>headers>Referer delete
+			}
+		}
 	}
 
 	encode zstd gzip

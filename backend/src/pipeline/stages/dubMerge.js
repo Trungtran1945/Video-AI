@@ -57,7 +57,7 @@ export async function validateForRender(projectId) {
   // Kiểm tra 2: UNTRANSLATED trên required (policy A)
   const untranslated = required.filter((s) => !hasTranslation(s))
   if (untranslated.length > 0) {
-    const idxList = untranslated.map((s) => `segment #${s.index_num}`).join(', ')
+    const idxList = untranslated.map((s) => `segment #${s.index_num + 1} (id=${s.id})`).join(', ')
     if (shouldDub) {
       errors.push({
         code: 'UNTRANSLATED_SEGMENTS',
@@ -73,7 +73,7 @@ export async function validateForRender(projectId) {
         details: untranslated.map((s) => ({ id: s.id, index: s.index_num, errors: ['missing translation'], sourceLanguage, targetLanguage })),
       })
       for (const s of untranslated) {
-        console.warn(`[RenderValidation] segment #${s.index_num} warning: errors=missing translation sourceLanguage=${sourceLanguage} targetLanguage=${targetLanguage}`)
+        console.warn(`[RenderValidation] segment #${s.index_num + 1} warning: errors=missing translation sourceLanguage=${sourceLanguage} targetLanguage=${targetLanguage}`)
       }
     }
   }
@@ -117,14 +117,23 @@ export async function validateForRender(projectId) {
     if (!hasTranslation(s)) continue
     const isManual = Number(s.is_translation_manually_edited) === 1 || Boolean(s.is_translation_manually_edited)
     const r = hasHardTranslationError(s.text, s.translation, targetLanguage)
+    const detail = {
+      id: s.id,
+      index: s.index_num,
+      errors: r.errors,
+      source: s.text,
+      translation: s.translation,
+      sourceLanguage,
+      targetLanguage,
+    }
     if (r.hard && !isManual) {
       semanticHard.push(s)
-      semanticHardDetails.push({ id: s.id, index: s.index_num, errors: r.errors, sourceLanguage, targetLanguage })
-      console.log(`[RenderValidation] segment #${s.index_num} BLOCK: errors=${r.errors.join('|')} sourceLanguage=${sourceLanguage} targetLanguage=${targetLanguage}`)
+      semanticHardDetails.push(detail)
+      console.log(`[RenderValidation] segment #${s.index_num + 1} BLOCK: errors=${r.errors.join('|')} sourceLanguage=${sourceLanguage} targetLanguage=${targetLanguage}`)
     } else if (r.errors.length > 0 || (r.hard && isManual)) {
       semanticSoft.push(s)
-      semanticSoftDetails.push({ id: s.id, index: s.index_num, errors: r.errors, sourceLanguage, targetLanguage })
-      console.warn(`[RenderValidation] segment #${s.index_num} warning: errors=${r.errors.join('|')} sourceLanguage=${sourceLanguage} targetLanguage=${targetLanguage}`)
+      semanticSoftDetails.push(detail)
+      console.warn(`[RenderValidation] segment #${s.index_num + 1} warning: errors=${r.errors.join('|')} sourceLanguage=${sourceLanguage} targetLanguage=${targetLanguage}`)
     }
   }
   if (semanticHard.length > 0) {
@@ -132,7 +141,9 @@ export async function validateForRender(projectId) {
       code: 'SEMANTIC_BLOCK',
       message: `${semanticHard.length} bản dịch lỗi nặng (hard): ${semanticHard.map((s) => {
         const d = semanticHardDetails.find((x) => x.id === s.id)
-        return `segment #${s.index_num} [${(d?.errors || []).join('|')}]`
+        const src = String(s.text || '').slice(0, 80)
+        const tgt = String(s.translation || '').slice(0, 80)
+        return `segment #${s.index_num + 1} (id=${s.id}) [${(d?.errors || []).join('|')}] — gốc: "${src}" → dịch: "${tgt}"`
       }).join('; ')}`,
       segmentIds: semanticHard.map(s => s.id),
       details: semanticHardDetails,
@@ -141,7 +152,7 @@ export async function validateForRender(projectId) {
   if (semanticSoft.length > 0) {
     warnings.push({
       code: 'SEMANTIC_WARNING',
-      message: `${semanticSoft.length} bản dịch cảnh báo (soft, cho qua): ${semanticSoft.map((s) => `segment #${s.index_num}`).join(', ')}`,
+      message: `${semanticSoft.length} bản dịch cảnh báo (soft, cho qua): ${semanticSoft.map((s) => `segment #${s.index_num + 1}`).join(', ')}`,
       segmentIds: semanticSoft.map(s => s.id),
       details: semanticSoftDetails,
     })

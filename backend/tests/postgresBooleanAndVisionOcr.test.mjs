@@ -32,10 +32,10 @@ console.log('--- 1. convertSqlForPostgres Boolean Rewriting ---')
   const conv3 = convertSqlForPostgres(sql3)
   assert.match(conv3, /script_review_required = FALSE/i, 'script_review_required = 0 converted to FALSE')
 
-  const sql4 = 'SELECT * FROM ocr_regions WHERE enabled = 1 AND is_static = 0'
+  const sql4 = 'SELECT * FROM timeline_tracks WHERE muted = 1 AND locked = 0'
   const conv4 = convertSqlForPostgres(sql4)
-  assert.match(conv4, /enabled = TRUE/i, 'enabled = 1 converted to TRUE')
-  assert.match(conv4, /is_static = FALSE/i, 'is_static = 0 converted to FALSE')
+  assert.match(conv4, /muted = TRUE/i, 'muted = 1 converted to TRUE')
+  assert.match(conv4, /locked = FALSE/i, 'locked = 0 converted to FALSE')
 
   // Non-boolean columns MUST NOT be rewritten
   const sqlNonBool = 'SELECT * FROM projects WHERE status = 1 AND order_index = 0 AND progress = 1'

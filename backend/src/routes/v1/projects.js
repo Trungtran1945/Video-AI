@@ -1451,7 +1451,7 @@ router.delete('/:id', validateParams(idParamSchema), async (req, res) => {
       // Same rows deleteProjectTranscript() would remove — inlined because a
       // nested withTransaction would deadlock on the single-writer queue.
       await tx.runAffected('DELETE FROM transcript_segments WHERE project_id = ?', [req.params.id])
-      for (const t of ['generation_jobs', 'assets', 'scenes', 'script_segments', 'ocr_regions', 'timeline_clips', 'audios', 'subtitles', 'outputs', 'project_glossaries']) {
+      for (const t of ['generation_jobs', 'assets', 'scenes', 'script_segments', 'timeline_clips', 'audios', 'subtitles', 'outputs', 'project_glossaries']) {
         await tx.run(`DELETE FROM ${t} WHERE project_id = ?`, [req.params.id])
       }
       await tx.run('DELETE FROM project_idempotency WHERE project_id = ?', [req.params.id])

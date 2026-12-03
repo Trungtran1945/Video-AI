@@ -166,6 +166,40 @@ export async function initSchema() {
   } else {
     console.log(`[DB] Default subtitle style schema is up-to-date (${subtitleStyleMigrationVersion})`)
   }
+
+  // 6. Schema slim: drop dead tables/columns/indexes (005_schema_slim)
+  const slimMigrationVersion = '005_schema_slim'
+  const slimCheck = await pool.query(
+    'SELECT version FROM schema_migrations WHERE version = $1',
+    [slimMigrationVersion]
+  )
+  if (slimCheck.rows.length === 0) {
+    const sqlPath = path.join(__dirname, 'migrations', '005_schema_slim.sql')
+    if (fs.existsSync(sqlPath)) {
+      const ddl = fs.readFileSync(sqlPath, 'utf8')
+      const client = await pool.connect()
+      try {
+        await client.query('BEGIN')
+        await client.query(ddl)
+        await client.query(
+          'INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT DO NOTHING',
+          [slimMigrationVersion]
+        )
+        await client.query('COMMIT')
+        console.log(`[DB] Schema slim migration applied (${slimMigrationVersion})`)
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {})
+        console.error('[DB] Schema slim migration failed:', err.message)
+        throw err
+      } finally {
+        client.release()
+      }
+    } else {
+      console.warn(`[DB] Schema slim DDL not found at ${sqlPath}`)
+    }
+  } else {
+    console.log(`[DB] Schema slim is up-to-date (${slimMigrationVersion})`)
+  }
 }
 
 export default { initSchema }

@@ -60,8 +60,12 @@ v = await validateForRender(projectId)
 assert(v.valid === false, 'semantic hard -> valid=false')
 const block = (v.errors || []).find((e) => e.code === 'SEMANTIC_BLOCK')
 assert(!!block, 'errors có SEMANTIC_BLOCK')
-assert(block && /segment #3/.test(block.message), 'SEMANTIC_BLOCK chỉ rõ index seg3')
+// Message dùng số hiển thị 1-based (khớp SegmentCard: index_num + 1).
+assert(block && /segment #4/.test(block.message), 'SEMANTIC_BLOCK chỉ rõ số hiển thị #4 cho seg3 (index_num=3)')
+assert(block && /id=seg3/.test(block.message), 'SEMANTIC_BLOCK kèm segmentId để định danh duy nhất')
+assert(block && /gốc: "I have 2 apples"/.test(block.message), 'SEMANTIC_BLOCK kèm snippet gốc (có chữ số 2) để đối chiếu')
 assert(block && block.segmentIds.includes('seg3') && !block.segmentIds.includes('seg0'), 'SEMANTIC_BLOCK chỉ seg3, không lan sang seg0 valid')
+assert(block && (block.details || []).some((d) => d.id === 'seg3' && d.source === 'I have 2 apples' && d.translation === 'Tôi có 3 quả táo'), 'SEMANTIC_BLOCK details có source/translation cho FE highlight')
 
 // dubbing=true cùng data -> hard (UNTRANSLATED và/hoặc MISSING_TTS_AUDIO)
 await query('UPDATE projects SET params = ? WHERE id = ?', [

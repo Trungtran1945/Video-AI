@@ -26,10 +26,8 @@ async function cols(table) {
   return rows.map((r) => r.name)
 }
 
-// ── 1. Schema: mask status + manual-edit flags ──
+// ── 1. Schema: manual-edit flags ──
 {
-  const oc = await cols('ocr_regions')
-  assert(oc.includes('status'), `ocr_regions có cột status (got: ${oc.join(',')})`)
   const tc = await cols('transcript_segments')
   for (const c of ['is_text_manually_edited', 'is_translation_manually_edited']) {
     assert(tc.includes(c), `transcript_segments có cột ${c}`)
@@ -96,13 +94,6 @@ async function cols(table) {
   const gemini = srcFile('providers', 'vision', 'geminiVision.js')
   assert(gemini.includes('sourceLanguage'), 'Gemini detectSubtitle nhận sourceLanguage hint')
 }
-
-// ── 8. RESETS không đụng ocr_regions (mask giữ nguyên suốt pipeline §4) ──
-{
-  const runner = srcFile('pipeline', 'runner.js')
-  assert(!runner.includes('ocr_regions'), 'runner RESETS không xoá ocr_regions')
-}
-
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`)
 process.exit(failures === 0 ? 0 : 1)

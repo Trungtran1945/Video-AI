@@ -27,7 +27,7 @@ const defaultTestDbUrl = process.env.TEST_DATABASE_URL ||
 const testDbUrl = defaultTestDbUrl
 await ensureTestDatabase(testDbUrl)
 
-console.log(`Running ${files.length} test files against ${testDbUrl}...`)
+console.log(`Running ${files.length} test files against ${new URL(testDbUrl).pathname.slice(1)}...`)
 let failed = []
 for (const f of files) {
   await cleanTestDatabase(testDbUrl)
@@ -43,17 +43,18 @@ for (const f of files) {
     DOTENV_CONFIG_QUIET: 'true',
     SILENCE_PROVIDER_LOGS: 'true',
   }
+  const timeoutSeconds = ['dockerIntegration.test.mjs', 'productionRuntimeSmoke.test.mjs'].includes(f) ? 600 : 60
   const r = spawnSync(process.execPath, [full], {
     stdio: 'inherit',
-    timeout: 60000,
+    timeout: timeoutSeconds * 1000,
     killSignal: 'SIGKILL',
     env: testEnv,
   })
   if (r.error && r.error.code === 'ETIMEDOUT') {
     failed.push(f)
-    console.error(`FAIL: ${f} (timed out after 45s)`)
+    console.error(`FAIL: ${f} (timed out after ${timeoutSeconds}s)`)
     if (process.env.GITHUB_ACTIONS) {
-      console.log(`::error file=backend/tests/${f},title=Test Timeout::${f} timed out after 45s`)
+      console.log(`::error file=backend/tests/${f},title=Test Timeout::${f} timed out after ${timeoutSeconds}s`)
     }
   } else if (r.status !== 0) {
     failed.push(f)

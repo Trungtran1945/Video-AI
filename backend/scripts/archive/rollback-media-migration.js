@@ -18,7 +18,7 @@
 
 import 'dotenv/config'
 import { v2 as cloudinary } from 'cloudinary'
-import { getPool } from '../src/db.js'
+import { getPool } from '../../src/db.js'
 
 function parseArgs() {
   const args = {

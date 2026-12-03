@@ -56,7 +56,7 @@ export async function cleanTestDatabase(testDbUrl) {
   let lastErr = null
   for (let attempt = 1; attempt <= 5; attempt++) {
     try {
-      await run('TRUNCATE TABLE projects, users, provider_cache, provider_logs, project_cleanup_tasks, reset_tokens, sse_tickets, youtube_accounts, youtube_oauth_states, email_otps, otp_codes CASCADE;')
+      await run('TRUNCATE TABLE projects, users, provider_cache, provider_logs, project_cleanup_tasks, reset_tokens, sse_tickets, youtube_accounts, youtube_oauth_states, email_otps CASCADE;')
       lastErr = null
       break
     } catch (err) {

@@ -19,7 +19,9 @@ console.log('=== Test: Cloudinary Schema Migration & Tooling Validation ===')
 
 // 1. Verify ALLOWED_TABLES includes new tables
 assert(ALLOWED_TABLES.has('cloudinary_assets'), 'ALLOWED_TABLES includes cloudinary_assets')
-assert(ALLOWED_TABLES.has('media_migration_manifest'), 'ALLOWED_TABLES includes media_migration_manifest')
+assert(!ALLOWED_TABLES.has('media_migration_manifest'), 'ALLOWED_TABLES no longer includes media_migration_manifest')
+assert(!ALLOWED_TABLES.has('otp_codes'), 'ALLOWED_TABLES no longer includes otp_codes')
+assert(!ALLOWED_TABLES.has('ocr_regions'), 'ALLOWED_TABLES no longer includes ocr_regions')
 
 // 2. Verify migration SQL file exists and contains all required columns
 const migrationPath = path.join(__dirname, '../src/db/migrations/003_cloudinary_metadata.sql')
@@ -46,24 +48,33 @@ assert(ddl.includes('ALTER TABLE projects ADD COLUMN IF NOT EXISTS source_storag
 
 // Check tracking and registry tables
 assert(ddl.includes('CREATE TABLE IF NOT EXISTS cloudinary_assets'), 'cloudinary_assets table defined')
-assert(ddl.includes('CREATE TABLE IF NOT EXISTS media_migration_manifest'), 'media_migration_manifest table defined')
 
 // Check indexes
 assert(ddl.includes('idx_assets_storage_provider'), 'idx_assets_storage_provider defined')
-assert(ddl.includes('idx_media_migration_status'), 'idx_media_migration_status defined')
 
-// 3. Verify postgresSchema.sql includes the additions
+// 3. Verify postgresSchema.sql includes kept additions and excludes removed objects
 const mainSchemaPath = path.join(__dirname, '../src/db/postgresSchema.sql')
 const mainDdl = fs.readFileSync(mainSchemaPath, 'utf8')
 assert(mainDdl.includes('cloudinary_assets'), 'postgresSchema.sql includes cloudinary_assets')
-assert(mainDdl.includes('media_migration_manifest'), 'postgresSchema.sql includes media_migration_manifest')
+assert(!mainDdl.includes('CREATE TABLE IF NOT EXISTS media_migration_manifest'), 'postgresSchema.sql omits media_migration_manifest')
+assert(!mainDdl.includes('CREATE TABLE IF NOT EXISTS ocr_regions'), 'postgresSchema.sql omits ocr_regions')
 
-// 4. Verify scripts exist
-const migrateScriptPath = path.join(__dirname, '../scripts/migrate-media-to-cloudinary.js')
-assert(fs.existsSync(migrateScriptPath), 'migrate-media-to-cloudinary.js exists')
+// 3b. Verify 005 slim migration is present and drops the retired objects
+const slimPath = path.join(__dirname, '../src/db/migrations/005_schema_slim.sql')
+assert(fs.existsSync(slimPath), 'Migration file 005_schema_slim.sql exists')
+if (fs.existsSync(slimPath)) {
+  const slimDdl = fs.readFileSync(slimPath, 'utf8')
+  for (const obj of ['otp_codes', 'media_migration_manifest', 'ocr_regions', 'tts_duration_ms', 'idx_sse_tickets_hash']) {
+    assert(slimDdl.includes(obj), `005_schema_slim.sql drops ${obj}`)
+  }
+}
 
-const rollbackScriptPath = path.join(__dirname, '../scripts/rollback-media-migration.js')
-assert(fs.existsSync(rollbackScriptPath), 'rollback-media-migration.js exists')
+// 4. Verify one-off migration scripts were archived
+const migrateScriptPath = path.join(__dirname, '../scripts/archive/migrate-media-to-cloudinary.js')
+assert(fs.existsSync(migrateScriptPath), 'migrate-media-to-cloudinary.js archived')
+
+const rollbackScriptPath = path.join(__dirname, '../scripts/archive/rollback-media-migration.js')
+assert(fs.existsSync(rollbackScriptPath), 'rollback-media-migration.js archived')
 
 // 5. Test SHA-256 calculation logic
 const sampleContent = 'VideoAI Cloudinary Migration Checksum Test'

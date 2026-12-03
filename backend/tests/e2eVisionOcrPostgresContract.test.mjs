@@ -32,10 +32,10 @@ console.log('--- 1. Testing Boolean Column Conversion on PostgreSQL ---')
       const r1 = await pool.query(q1)
       assert.ok(Array.isArray(r1.rows), 'api_keys with is_active = 1 executes on PostgreSQL')
 
-      // Test 2: ocr_regions enabled = 1 AND is_static = 0
-      const q2 = convertSqlForPostgres('SELECT id FROM ocr_regions WHERE enabled = 1 AND is_static = 0 LIMIT 5')
+      // Test 2: timeline_tracks muted = 1 AND locked = 0
+      const q2 = convertSqlForPostgres('SELECT id FROM timeline_tracks WHERE muted = 1 AND locked = 0 LIMIT 5')
       const r2 = await pool.query(q2)
-      assert.ok(Array.isArray(r2.rows), 'ocr_regions with enabled = 1 and is_static = 0 executes on PostgreSQL')
+      assert.ok(Array.isArray(r2.rows), 'timeline_tracks with muted = 1 and locked = 0 executes on PostgreSQL')
 
       // Test 3: transcript_segments boolean flags
       const q3 = convertSqlForPostgres('SELECT id FROM transcript_segments WHERE is_time_manually_adjusted = 1 OR is_translation_manually_edited = 0 LIMIT 5')

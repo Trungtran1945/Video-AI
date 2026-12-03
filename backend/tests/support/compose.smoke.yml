@@ -1,0 +1,15 @@
+services:
+  postgres:
+    container_name: ${COMPOSE_PROJECT_NAME}-postgres
+    ports: !override
+      - "127.0.0.1::5432"
+  redis:
+    ports: !override
+      - "127.0.0.1::6379"
+  api:
+    build:
+      context: ${SMOKE_BUILD_CONTEXT}
+    ports: !override
+      - "127.0.0.1::3001"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "--header=X-Forwarded-Proto: https", "http://127.0.0.1:3001/ready"]

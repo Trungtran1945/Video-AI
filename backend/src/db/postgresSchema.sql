@@ -3,7 +3,7 @@
 -- Generated: 2026-11-13 by @db_architect
 -- Target Database: PostgreSQL 16+
 -- Encoding: UTF8
--- Description: Full 31-table DDL schema matching Video_AI specifications with
+-- Description: Full 30-table DDL schema matching Video_AI specifications with
 --              strict Foreign Keys, ON DELETE policies, JSONB support,
 --              accurate timestamp handling (TIMESTAMPTZ), and complete indexes.
 -- =============================================================================
@@ -54,15 +54,7 @@ CREATE TABLE IF NOT EXISTS email_otps (
 );
 CREATE INDEX IF NOT EXISTS idx_email_otps_email_used ON email_otps(email, used);
 
--- Legacy OTP table preserved for backwards compatibility
-CREATE TABLE IF NOT EXISTS otp_codes (
-    id BIGSERIAL PRIMARY KEY,
-    email VARCHAR(255) NOT NULL,
-    code VARCHAR(32) NOT NULL,
-    expires_at TIMESTAMPTZ NOT NULL,
-    used BOOLEAN DEFAULT FALSE,
-    created_date TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
-);
+-- otp_codes (legacy OTP table) removed in migration 005_schema_slim.
 
 CREATE TABLE IF NOT EXISTS api_keys (
     id VARCHAR(64) PRIMARY KEY,
@@ -114,7 +106,6 @@ CREATE TABLE IF NOT EXISTS projects (
     params JSONB DEFAULT '{}'::jsonb,
     source_video_id VARCHAR(64),
     source_video_key TEXT,
-    template_video_id VARCHAR(64),
     template_video_key TEXT,
     progress INTEGER DEFAULT 0,
     transcript_version INTEGER DEFAULT 0,
@@ -304,36 +295,11 @@ CREATE TABLE IF NOT EXISTS transcript_segments (
     is_text_manually_edited BOOLEAN DEFAULT FALSE,
     is_translation_manually_edited BOOLEAN DEFAULT FALSE,
     wpm_warning TEXT,
-    tts_clip_key VARCHAR(64),
-    tts_duration_ms BIGINT
+    tts_clip_key VARCHAR(64)
 );
 CREATE INDEX IF NOT EXISTS idx_transcript_segments_project ON transcript_segments(project_id, index_num);
 
-CREATE TABLE IF NOT EXISTS ocr_regions (
-    id VARCHAR(64) PRIMARY KEY,
-    project_id VARCHAR(64) NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    start_sec DOUBLE PRECISION DEFAULT 0,
-    end_sec DOUBLE PRECISION DEFAULT 0,
-    x INTEGER DEFAULT 0,
-    y INTEGER DEFAULT 0,
-    width INTEGER DEFAULT 0,
-    height INTEGER DEFAULT 0,
-    ratio_x DOUBLE PRECISION DEFAULT 0,
-    ratio_y DOUBLE PRECISION DEFAULT 0,
-    ratio_w DOUBLE PRECISION DEFAULT 0,
-    ratio_h DOUBLE PRECISION DEFAULT 0,
-    mask_strength DOUBLE PRECISION DEFAULT 0.6,
-    is_static BOOLEAN DEFAULT FALSE,
-    text TEXT,
-    confidence DOUBLE PRECISION,
-    source VARCHAR(32) DEFAULT 'AUTO',
-    type VARCHAR(32) DEFAULT 'blur',
-    blur_radius DOUBLE PRECISION DEFAULT 8,
-    opacity DOUBLE PRECISION DEFAULT 1,
-    enabled BOOLEAN DEFAULT TRUE,
-    status VARCHAR(32) DEFAULT 'DRAFT'
-);
-CREATE INDEX IF NOT EXISTS idx_ocr_regions_project ON ocr_regions(project_id, start_sec);
+-- ocr_regions removed in migration 005_schema_slim (mask feature retired).
 
 CREATE TABLE IF NOT EXISTS style_presets (
     id VARCHAR(64) PRIMARY KEY,
@@ -483,10 +449,8 @@ CREATE TABLE IF NOT EXISTS provider_rate_limits (
     tier VARCHAR(32) DEFAULT 'free',
     requests_per_minute INTEGER DEFAULT 10,
     requests_per_day INTEGER,
-    tokens_per_minute INTEGER,
     concurrency INTEGER DEFAULT 1,
-    user_id VARCHAR(64),
-    updated_date TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+    user_id VARCHAR(64)
 );
 
 CREATE TABLE IF NOT EXISTS provider_cache (
@@ -511,7 +475,6 @@ CREATE TABLE IF NOT EXISTS sse_tickets (
     used BOOLEAN DEFAULT FALSE,
     created_date TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS idx_sse_tickets_hash ON sse_tickets(ticket_hash);
 CREATE INDEX IF NOT EXISTS idx_sse_tickets_expires ON sse_tickets(expires_at);
 
 -- Project creation idempotency (TTL 7 days)
@@ -574,7 +537,6 @@ ALTER TABLE assets ADD COLUMN IF NOT EXISTS secure_url TEXT;
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS resource_type VARCHAR(32);
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS format VARCHAR(32);
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS bytes BIGINT;
-ALTER TABLE assets ADD COLUMN IF NOT EXISTS cloudinary_created_at TIMESTAMPTZ;
 
 CREATE INDEX IF NOT EXISTS idx_assets_storage_provider ON assets(storage_provider);
 CREATE INDEX IF NOT EXISTS idx_assets_cloudinary_public_id ON assets(cloudinary_public_id);
@@ -617,21 +579,10 @@ CREATE INDEX IF NOT EXISTS idx_subtitles_storage_provider ON subtitles(storage_p
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS source_storage_provider VARCHAR(32) DEFAULT 'local';
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS source_cloudinary_public_id TEXT;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS source_secure_url TEXT;
-ALTER TABLE projects ADD COLUMN IF NOT EXISTS template_storage_provider VARCHAR(32) DEFAULT 'local';
-ALTER TABLE projects ADD COLUMN IF NOT EXISTS template_cloudinary_public_id TEXT;
-ALTER TABLE projects ADD COLUMN IF NOT EXISTS template_secure_url TEXT;
 
-ALTER TABLE scenes ADD COLUMN IF NOT EXISTS thumbnail_storage_provider VARCHAR(32) DEFAULT 'local';
-ALTER TABLE scenes ADD COLUMN IF NOT EXISTS thumbnail_cloudinary_public_id TEXT;
-ALTER TABLE scenes ADD COLUMN IF NOT EXISTS thumbnail_secure_url TEXT;
+-- scenes/script_uploads Cloudinary duplicate columns removed in 005_schema_slim.
 
-ALTER TABLE script_uploads ADD COLUMN IF NOT EXISTS storage_provider VARCHAR(32) DEFAULT 'local';
-ALTER TABLE script_uploads ADD COLUMN IF NOT EXISTS cloudinary_asset_id VARCHAR(128);
-ALTER TABLE script_uploads ADD COLUMN IF NOT EXISTS cloudinary_public_id TEXT;
-ALTER TABLE script_uploads ADD COLUMN IF NOT EXISTS secure_url TEXT;
-ALTER TABLE script_uploads ADD COLUMN IF NOT EXISTS resource_type VARCHAR(32);
-ALTER TABLE script_uploads ADD COLUMN IF NOT EXISTS format VARCHAR(32);
-ALTER TABLE script_uploads ADD COLUMN IF NOT EXISTS bytes BIGINT;
+
 
 ALTER TABLE upload_sessions ADD COLUMN IF NOT EXISTS storage_provider VARCHAR(32) DEFAULT 'local';
 ALTER TABLE upload_sessions ADD COLUMN IF NOT EXISTS cloudinary_asset_id VARCHAR(128);
@@ -657,36 +608,8 @@ CREATE TABLE IF NOT EXISTS cloudinary_assets (
     created_date TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     updated_date TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
-CREATE INDEX IF NOT EXISTS idx_cloudinary_assets_key ON cloudinary_assets(storage_key);
 CREATE INDEX IF NOT EXISTS idx_cloudinary_assets_project ON cloudinary_assets(project_id);
 CREATE INDEX IF NOT EXISTS idx_cloudinary_assets_public_id ON cloudinary_assets(cloudinary_public_id);
 
--- Migration Manifest for Tracking Batch Progress & Idempotency
-CREATE TABLE IF NOT EXISTS media_migration_manifest (
-    id VARCHAR(64) PRIMARY KEY,
-    storage_key TEXT UNIQUE NOT NULL,
-    local_path TEXT NOT NULL,
-    file_size BIGINT NOT NULL,
-    checksum_sha256 VARCHAR(64) NOT NULL,
-    entity_table VARCHAR(64) NOT NULL,
-    entity_id VARCHAR(64) NOT NULL,
-    project_id VARCHAR(64),
-    storage_provider VARCHAR(32) NOT NULL DEFAULT 'local',
-    cloudinary_asset_id VARCHAR(128),
-    cloudinary_public_id TEXT,
-    secure_url TEXT,
-    resource_type VARCHAR(32),
-    format VARCHAR(32),
-    bytes BIGINT,
-    status VARCHAR(32) NOT NULL DEFAULT 'pending',
-    attempts INTEGER DEFAULT 0,
-    last_error TEXT,
-    migrated_at TIMESTAMPTZ,
-    verified_at TIMESTAMPTZ,
-    created_date TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
-    updated_date TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS idx_media_migration_status ON media_migration_manifest(status);
-CREATE INDEX IF NOT EXISTS idx_media_migration_entity ON media_migration_manifest(entity_table, entity_id);
-CREATE INDEX IF NOT EXISTS idx_media_migration_project ON media_migration_manifest(project_id);
+-- media_migration_manifest (one-off migration tooling) removed in 005_schema_slim.
 

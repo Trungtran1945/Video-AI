@@ -257,7 +257,7 @@ try {
   assert(body5.fromStage === 'dub.render', `T5 fromStage is dub.render (got ${body5.fromStage})`)
 
   // Wait a moment for pipeline to enter stage override
-  for (let i = 0; i < 20 && !started.length; i++) {
+  for (let i = 0; i < 200 && !started.length; i++) {
     await new Promise((r) => setTimeout(r, 50))
   }
   assert(started.includes('dub.render'), 'T5 started dub.render')

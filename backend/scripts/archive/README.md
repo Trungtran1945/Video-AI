@@ -13,6 +13,8 @@ These scripts are **archived and inactive**. They belong to the pre-PostgreSQL e
 - `inspect_orphans.mjs` — Legacy SQLite orphan foreign-key checker (`sql.js`).
 - `inspect_tables.mjs` — Legacy SQLite `otp_codes` DDL/row inspector (`sql.js`).
 - `migrateSqliteToPostgres.mjs` — One-time Phase 4 migration script that copied `backend/data.db` rows into PostgreSQL (`sql.js` + `pg`).
+- `migrate-media-to-cloudinary.js` — One-time Phase 6 media migration script; targeted `media_migration_manifest`, which was dropped in `005_schema_slim`. Historical only.
+- `rollback-media-migration.js` — Companion rollback for the one-time media migration; historical only.
 - `print_markdown_schema.mjs` — Companion formatter that turned `docs/database/detailed_sqlite_schema.json` into Markdown.
 - `summarize_audit.mjs` — Companion formatter that summarized `docs/database/audit_data_raw.json`.
 

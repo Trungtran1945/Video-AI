@@ -1858,6 +1858,28 @@ export default function ProjectDetail() {
       if (list.length && d?.index != null) map.set(Number(d.index), list);
     }
 
+    // Render-time BLOCK_RENDER details: đây mới là câu đang chặn xuất video,
+    // không phải unresolvedDetails cũ của dub.translate. `index` là index_num
+    // (0-based), khớp với seg.index trong transcript và bộ lọc "Lỗi QA".
+    const rj = (jobs || []).find((j) => j.type === 'dub.render');
+    try {
+      const rr = typeof rj?.result === 'string' ? JSON.parse(rj.result) : rj?.result;
+      for (const e of rr?.blockRender?.errors || []) {
+        for (const d of e?.details || []) {
+          if (d?.index == null) continue;
+          const idx = Number(d.index);
+          const list = map.get(idx) || [];
+          for (const err of d?.errors || []) {
+            const message = `Kiểm định xuất video: ${err} — gốc: "${String(d.source || '').slice(0, 80)}" → dịch: "${String(d.translation || '').slice(0, 80)}"`;
+            if (!list.some((x) => x.message === message)) {
+              list.push({ type: 'gate', severity: 'high', message, blockingActions: ['edit_translation'] });
+            }
+          }
+          if (list.length) map.set(idx, list);
+        }
+      }
+    } catch {}
+
     // TTS partial diagnostics từ dub.ttsAlign (BE-E02, FE-E03)
     const ttsJob = (jobs || []).find((j) => j.type === 'dub.ttsAlign');
     if (ttsJob && ['failed', 'error'].includes(ttsJob.status)) {

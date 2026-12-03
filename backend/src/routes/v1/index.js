@@ -25,6 +25,7 @@ const router = Router()
 router.use(globalApiRateLimiter)
 
 router.use('/auth', authRouter)
+router.use('/', eventsRouter) // EventSource authenticates with its single-use ticket.
 router.use('/projects', projectsRouter)
 router.use('/projects', generationRouter)
 router.use('/projects', confirmPreviewRouter) // FR-J2: POST /projects/:id/translate-dub/confirm-preview
@@ -32,7 +33,6 @@ router.use('/projects', composerAssetsRouter) // MEDIA_COMPOSER media library & 
 router.use('/script-uploads', uploadRateLimiter, scriptUploadsRouter)
 router.use('/youtube', youtubeRouter)
 router.use('/', dubDataRouter) // /style-presets + /projects/:id/transcript
-router.use('/', eventsRouter) // SSE GET /projects/:id/events
 // Một router phục vụ cả 2 protocol dưới cả 2 prefix (backward-compat, có test
 // uploadHttpContract khóa lại): canonical là POST /upload (multipart ≤50MB) và
 // POST /uploads/init → PUT /uploads/:id/chunk → POST /uploads/:id/complete →
