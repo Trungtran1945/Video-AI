@@ -6,6 +6,11 @@ import {
 import { STAGE_LABELS } from '@/lib/constants';
 import { friendlyJobError } from '@/lib/providerErrorMessage';
 
+// Cảnh báo hạn mức/rate-limit (warn-only, không chặn): backend
+// quotaGuardService emit 'quota_risk' + 'minute_rate_limit_risk' +
+// 'large_segment_notice'. Dấu tam giác amber hiện cho mọi loại này.
+const QUOTA_WARNING_TYPES = new Set(['quota_risk', 'minute_rate_limit_risk', 'large_segment_notice']);
+
 const stageIcons = {
   'summary.transcribe': FileText,
   'summary.sceneDetect': Scissors,
@@ -117,10 +122,10 @@ export default function PipelineStatus({
               try {
                 const res = typeof job.result === 'string' ? JSON.parse(job.result) : job.result;
                 const warnings = Array.isArray(res?.warnings) ? res.warnings : [];
-                const qr = warnings.find((w) => w?.type === 'quota_risk');
+                const qr = warnings.find((w) => QUOTA_WARNING_TYPES.has(w?.type));
                 if (qr) {
                   hasQuotaRisk = true;
-                  quotaRiskMessage = qr.message || 'Sắp chạm giới hạn API — có thể chậm hơn dự kiến';
+                  quotaRiskMessage = qr.message || 'Cảnh báo hạn mức/rate-limit API — có thể chậm hơn dự kiến';
                 }
                 if (typeof res?.cacheHitCount === 'number') {
                   cacheHitCount = res.cacheHitCount;

@@ -275,7 +275,7 @@ export async function precheckStage(userId, provider, estimatedRequests = 10) {
         limitToday: snapshot.limitToday,
         estimatedRequests: est,
         estimatedShortfall: snapshot.usedToday + est - snapshot.limitToday,
-        message: `Ước tính số đoạn cần TTS (${est} segments) sẽ vượt quá hạn mức quota còn lại của ${provider} hôm nay (${snapshot.limitToday - snapshot.usedToday} lượt)`,
+        message: `Ước tính số lượng yêu cầu cần xử lý (${est}) sẽ vượt quá hạn mức quota còn lại của ${provider} hôm nay (${snapshot.limitToday - snapshot.usedToday} lượt)`,
       },
     }
   }
@@ -304,7 +304,7 @@ export async function precheckStage(userId, provider, estimatedRequests = 10) {
         scope: 'batch',
         provider: snapshot.provider,
         estimatedRequests: est,
-        message: `Dự án có số lượng câu lồng tiếng lớn (${est} segments). Quá trình TTS có thể tốn nhiều thời gian và quota provider.`,
+        message: `Dự án có số lượng câu lớn (${est} segments). Quá trình xử lý có thể tốn nhiều thời gian và quota provider.`,
       },
     }
   }
