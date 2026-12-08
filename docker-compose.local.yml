@@ -1,5 +1,6 @@
-# Use with docker-compose.prod.yml. Set a distinct Compose project name and
-# LOCAL_WEB_PORT / LOCAL_DB_PORT for a rehearsal with its own named volumes.
+# Use with: node scripts/docker-stack.mjs local
+# Cùng project `video_ai` với các chế độ khác (chỉ một stack chạy tại một thời điểm),
+# nhưng dùng volume riêng để diễn tập không ghi đè dữ liệu prod.
 services:
   postgres:
     ports: !override
@@ -38,3 +39,11 @@ services:
       APP_DOMAIN: ":80"
     ports: !override
       - "127.0.0.1:${LOCAL_WEB_PORT:-8080}:80"
+
+volumes:
+  redis_data:
+    name: video_ai_local_redis_data
+  postgres_data:
+    name: video_ai_local_postgres_data
+  storage_data:
+    name: video_ai_local_storage_data

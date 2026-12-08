@@ -2,7 +2,7 @@
 
 > Nền tảng SaaS tự động sản xuất video bằng AI với kiến trúc hàng đợi linh hoạt, thiết kế Provider Pattern đa mô hình và quy trình pipeline xử lý video hoàn toàn tự động.
 
-> **Chỉ muốn chạy thử? (không cần API key):** `docker compose -f docker-compose.trial.yml up -d --build` → mở `http://localhost` → đăng nhập `demo@local.test` / `demo12345678`. Đây là **Demo mode** dùng dữ liệu mô phỏng; xem [hướng dẫn chi tiết](docs/LOCAL_TRIAL_SETUP.md) và [§6.4](#64-chạy-thử-local-bằng-docker-demo-mode).
+> **Chỉ muốn chạy thử? (không cần API key):** `node scripts/docker-stack.mjs trial` (cần Node.js; máy chỉ có Docker dùng `docker compose -p video_ai -f docker-compose.trial.yml up -d --build`) → mở `http://localhost` → đăng nhập `demo@local.test` / `demo12345678`. Đây là **Demo mode** dùng dữ liệu mô phỏng; xem [hướng dẫn chi tiết](docs/LOCAL_TRIAL_SETUP.md) và [§6.4](#64-chạy-thử-local-bằng-docker-demo-mode).
 
 ---
 
@@ -295,12 +295,16 @@ Dự án cung cấp sẵn cấu hình Docker Compose chuẩn hóa cho môi trư�
 > 1. `cp .env.production.example .env` (Windows: `copy .env.production.example .env`)
 > 2. Sinh 3 secrets ≥32 chars (chạy 3 lần, mỗi biến 1 giá trị): `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`
 > 3. Điền vào `.env`: `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `MASTER_KEY`
-> 4. `docker compose up -d --build`
+> 4. `node scripts/docker-stack.mjs dev`
 > Thiếu/yếu → container `api` exit(1) kèm log tiếng Việt hướng dẫn (xem `assertProductionSecrets` trong `backend/src/config.js`). Không commit file `.env`.
 
 ```bash
-docker compose up -d --build
+node scripts/docker-stack.mjs dev
 ```
+
+> **Chỉ một stack chạy tại một thời điểm:** `dev` / `trial` / `prod` / `local` dùng chung project `video_ai` (tên suy ra từ thư mục repo, và được ép qua `-p` nên không bị `COMPOSE_PROJECT_NAME` ghi đè). Script kiểm tra cấu hình, `down --remove-orphans`, rồi `up`; volume dữ liệu giữ nguyên (không dùng `-v`), riêng `local` có volume tên `video_ai_local_*` để không ghi đè dữ liệu prod. Lệnh cũ `docker compose up -d --build` vẫn dùng được nhưng **không dọn container thừa** của chế độ trước. Các lệnh hỗ trợ: `node scripts/docker-stack.mjs ps|logs [service]|down`.
+>
+> **Lưu ý:** chuyển chế độ dừng API và ngắt các pipeline đang chạy — không đổi chế độ giữa lúc render. Nếu thiếu biến bắt buộc của `prod`/`local`, script thoát trước khi `down`, stack hiện tại vẫn giữ nguyên.
 
 Dịch vụ bao gồm:
 - **`postgres`**: PostgreSQL 16 Alpine (cổng nội bộ `5432`, map ra `5433` cho host, volume `postgres_data`, healthcheck qua `pg_isready`)
@@ -327,7 +331,7 @@ Dành cho người muốn xem/dùng thử sản phẩm mà **không có API key*
 ```bash
 git clone <URL_REPO> Video_AI
 cd Video_AI
-docker compose -f docker-compose.trial.yml up -d --build
+node scripts/docker-stack.mjs trial
 # mở http://localhost
 # đăng nhập: demo@local.test / demo12345678
 ```

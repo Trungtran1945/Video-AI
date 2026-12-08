@@ -1,8 +1,9 @@
 # Trial local cho bạn bè / người phỏng vấn: clone repo → docker compose up → http://localhost
 # KHÔNG cần API key (Demo mode dùng provider mô phỏng). Chỉ bind 127.0.0.1.
-# Chạy: docker compose -f docker-compose.trial.yml up -d --build
-# Dừng: docker compose -f docker-compose.trial.yml down
-# Xoá sạch dữ liệu: docker compose -f docker-compose.trial.yml down -v
+# Chạy: node scripts/docker-stack.mjs trial   (dừng stack cũ, giữ dữ liệu)
+# Dừng: node scripts/docker-stack.mjs down    (giữ dữ liệu)
+# Xoá sạch: docker compose -p video_ai -f docker-compose.trial.yml down -v
+#           (project-scoped: cũng dừng container đang chạy của chế độ khác)
 
 services:
   redis:
