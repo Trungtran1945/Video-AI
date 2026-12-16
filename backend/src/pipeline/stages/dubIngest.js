@@ -2,8 +2,9 @@ import path from 'path'
 import fs from 'node:fs'
 import { updateById } from '../../db/query.js'
 import { updateProjectOwned, assertRunOwner } from '../../services/projectAdmission.js'
-import { probe, extractAudio, normalizeLoudness } from '../../media/mediaService.js'
-import { projectDir, tmpDirOf, ensureDir, stageSourceMedia, toStorageKey } from '../context.js'
+import { probe, extractAudio, normalizeLoudness, detectSilenceIntervals } from '../../media/mediaService.js'
+import { projectDir, tmpDirOf, ensureDir, stageSourceMedia, toStorageKey, writeJson } from '../context.js'
+import { speechRegionsFromSilence } from '../speechRegions.js'
 
 // dub.ingest (docs/05 §B.1): demux + chuẩn hoá LUFS cho STT.
 export async function dubIngest(ctx) {
@@ -49,6 +50,23 @@ export async function dubIngest(ctx) {
   await assertRunOwner(project.id, runToken)
   setProgress(90)
 
+  // Vùng có tiếng nói (VAD bằng silencedetect): cắt chunk STT tại khoảng lặng,
+  // bỏ đoạn nhạc/im lặng khỏi Whisper và căn phụ đề khớp thời điểm người nói.
+  // Best-effort: lỗi thì các stage sau quay về hành vi cũ. Xóa file cũ trước để
+  // ingest lại nguồn khác không dùng nhầm vùng nói của nguồn trước.
+  const speechRegionsPath = path.join(dir, 'speech_regions.json')
+  try { fs.unlinkSync(speechRegionsPath) } catch (_) {}
+  let speechRegions = []
+  try {
+    const { durationSec, silences } = await detectSilenceIntervals(normWav)
+    speechRegions = speechRegionsFromSilence(silences, durationSec)
+    if (speechRegions.length) {
+      writeJson(speechRegionsPath, { durationSec, regions: speechRegions })
+    }
+  } catch (err) {
+    console.warn('[dubIngest] speech region detection bỏ qua:', String(err?.message || err).slice(0, 160))
+  }
+
   return {
     durationSec: Math.round(info.durationSec * 100) / 100,
     width: info.width,
@@ -56,6 +74,7 @@ export async function dubIngest(ctx) {
     hasAudio: info.hasAudio,
     normalizedAudioKey: toStorageKey(normWav),
     language: paramsLanguage(project),
+    speechRegionCount: speechRegions.length,
   }
 }
 

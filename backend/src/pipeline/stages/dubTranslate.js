@@ -8,6 +8,7 @@ import { getProvider, listProvidersForCapability } from '../../providers/registr
 import { callProvider } from '../../lib/callProvider.js'
 import { withProviderFailover } from '../../lib/providerFailover.js'
 import { classifyProviderError, ERROR_KINDS, ERROR_CODES } from '../../lib/providerErrors.js'
+import { mapWithConcurrency } from '../../lib/asyncPool.js'
 import { projectDir, extractJsonBlock, parseParams, sleepMs } from '../context.js'
 import { TRANSLATION_VERSION } from '../../lib/cacheKey.js'
 import { buildSegmentTranslatePrompt, checkGlossaryCompliance } from '../translatePrompt.js'
@@ -48,6 +49,12 @@ function getContextWindowSec(project) {
 export const LLM_BATCH_MAX_LINES = 30
 export const LLM_BATCH_MAX_CHARS = 2500
 export const LLM_BATCH_CONCURRENCY = 2
+// Restyle groups are independent: run them in parallel (bounded) instead of
+// waiting for each group before starting the next one.
+export const LLM_RESTYLE_CONCURRENCY = (() => {
+  const v = Number(process.env.LLM_RESTYLE_CONCURRENCY)
+  return Number.isFinite(v) && v > 0 ? Math.min(8, Math.floor(v)) : 3
+})()
 export const LLM_CONTEXT_LINES = 3
 // Per-batch LLM timeout (ms) so a stalled Gemini call cannot hang the stage
 // forever. Env override: LLM_BATCH_TIMEOUT_MS.
@@ -394,10 +401,11 @@ export async function dubTranslate(ctx) {
     let unresolved = []
     let qaIssues = []
     const styledAll = new Map() // index_num → styled text (mọi group, cho quarantine details)
-    for (let g = 0; g < groups.length; g++) {
+    let completedGroups = 0
+    await mapWithConcurrency(groups, LLM_RESTYLE_CONCURRENCY, async (rawGroup) => {
       // Bỏ segment sửa tay khỏi group dịch (giữ nguyên DB) — group rỗng thì qua.
-      const group = groups[g].filter((s) => !isManualTranslation(s))
-      if (!group.length) continue
+      const group = rawGroup.filter((s) => !isManualTranslation(s))
+      if (!group.length) return
       const groupTranslations = []
       for (const seg of group) {
         const gtText = gtResults.get(seg.index_num)
@@ -409,7 +417,7 @@ export async function dubTranslate(ctx) {
         for (const seg of group) {
           if (seg.text && seg.text.trim()) unresolved.push(seg.index_num)
         }
-        continue
+        return
       }
 
       const { map: restyledGroup, fallback, providerError: restyleProviderError } = await restyleWithFallback(
@@ -427,7 +435,7 @@ export async function dubTranslate(ctx) {
         }
       }
       for (const [idx, txt] of restyledGroup) if (!styledAll.has(idx)) styledAll.set(idx, txt)
-      if (providerDown) break
+      if (providerDown) return
 
       for (const seg of group) {
 
@@ -492,8 +500,9 @@ export async function dubTranslate(ctx) {
           }
         }
       }
-      setProgress(45 + Math.round(((g + 1) / groups.length) * 45))
-    }
+      completedGroups += 1
+      setProgress(45 + Math.round((completedGroups / groups.length) * 45))
+    })
     if (!translations.size) {
       await persistTranslateReview(job, buildTranslateReviewDetails(pool, unresolved, {
         gtResults, styledAll, targetLanguage, qaIssues,

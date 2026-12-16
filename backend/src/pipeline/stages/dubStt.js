@@ -13,6 +13,7 @@ import { projectDir, tmpDirOf, ensureDir, stageSourceMedia, round2 } from '../co
 import {
   STT_CHUNK_SEC,
   STT_OVERLAP_SEC,
+  getSttConcurrency,
   normalizeSttLanguage,
   resolveSttSourceLanguage,
   buildSttChunks,
@@ -22,6 +23,9 @@ import {
   hashFileContent,
 } from '../sttUtils.js'
 import { buildAsrCacheInput } from '../../lib/asrCacheKey.js'
+import { mapWithConcurrency } from '../../lib/asyncPool.js'
+import { buildSttChunksFromSpeech, filterSegmentsBySpeech, snapSegmentsToSpeech } from '../speechRegions.js'
+import { cleanupSttSegments } from '../transcriptCleanup.js'
 import { getWhisperEffectiveConfig } from '../../providers/asr/openaiWhisper.js'
 
 // dub.stt (docs/05 §B.2): ASR trên audio đã normalize LUFS → transcript_segments.
@@ -75,7 +79,18 @@ export async function dubStt(ctx) {
 
   const durationSec = ingest.durationSec || (await probe(fullWav)).durationSec || (await probe(src)).durationSec
 
-  const plan = buildSttChunks(durationSec, { chunkSec: STT_CHUNK_SEC, overlapSec: STT_OVERLAP_SEC })
+  // Vùng tiếng nói do dub.ingest phát hiện (nếu có): cắt chunk tại khoảng lặng
+  // thay vì biên 300s cố định, và dùng lại để lọc segment bịa trên nhạc/im lặng.
+  let speechRegions = []
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(projectDir(project.id), 'speech_regions.json'), 'utf8'))
+    speechRegions = Array.isArray(raw?.regions) ? raw.regions : []
+  } catch (_) {}
+
+  let plan = speechRegions.length
+    ? buildSttChunksFromSpeech(speechRegions, { chunkSec: STT_CHUNK_SEC, overlapSec: STT_OVERLAP_SEC })
+    : []
+  if (!plan.length) plan = buildSttChunks(durationSec, { chunkSec: STT_CHUNK_SEC, overlapSec: STT_OVERLAP_SEC })
   const chunks = []
   if (plan.length <= 1) {
     chunks.push({ file: fullWav, offsetSec: 0 })
@@ -111,8 +126,11 @@ export async function dubStt(ctx) {
     if (best) lockedLanguage = best
   }
   const rawSegments = []
-  await runWithProviderScope(`dub.stt:${project.id}`, async () => {
-  for (let i = 0; i < chunks.length; i++) {
+  const chunkResults = new Array(chunks.length)
+  let completedChunks = 0
+  const sttConcurrency = getSttConcurrency()
+
+  const transcribeChunk = async (i) => {
     const effectiveLang = lockedLanguage || undefined
     // Upload bản MP3 nén thay vì WAV gốc (tránh vượt giới hạn dung lượng của Groq)
     const uploadFile = path.join(tmp, `dub_up_${i}.mp3`)
@@ -151,7 +169,7 @@ export async function dubStt(ctx) {
       try { fs.unlinkSync(uploadFile) } catch (_) {}
       // Quota/no-provider: never split/retry blindly — surface completed info.
       const cls = classifyProviderError(err)
-      err.completedChunks = i
+      err.completedChunks = completedChunks
       err.totalChunks = chunks.length
       err.errorCode = err.code === 'NO_PROVIDER_AVAILABLE' ? (err.errorCode || cls.code) : cls.code
       throw err
@@ -165,27 +183,55 @@ export async function dubStt(ctx) {
       console.warn(`[dubStt] chunk ${i} malformed (${sanity.reason} maxEnd=${sanity.maxEndMs}ms) — giữ transcript nhưng đánh dấu recovery`)
     }
     const detected = normalizeSttLanguage(res.language)
-    // Vote theo segment-count (bỏ qua chunk silence/rỗng); explicit hint giữ nguyên.
-    voteLanguage(detected, (res.segments || []).length)
-    if (!language || language === 'unknown') language = detected || res.language || language
     const kept = filterHallucinatedSegments(res.segments || [])
-    for (const s of kept) {
-      rawSegments.push({
-        start: round2(s.start + chunks[i].offsetSec),
-        end: round2(s.end + chunks[i].offsetSec),
-        text: String(s.text || '').trim(),
-        speaker: s.speaker ?? null,
-        language: detected || res.language || lockedLanguage || languageHint || null,
-      })
-    }
-    setProgress(15 + Math.round(((i + 1) / chunks.length) * 82))
+    const segments = kept.map((s) => ({
+      start: round2(s.start + chunks[i].offsetSec),
+      end: round2(s.end + chunks[i].offsetSec),
+      text: String(s.text || '').trim(),
+      speaker: s.speaker ?? null,
+      language: detected || res.language || lockedLanguage || languageHint || null,
+    }))
+    completedChunks += 1
+    setProgress(15 + Math.round((completedChunks / chunks.length) * 82))
+    return { segments, detected, segmentCount: (res.segments || []).length }
   }
+
+  await runWithProviderScope(`dub.stt:${project.id}`, async () => {
+    // Chunk đầu chạy riêng để chốt ngôn ngữ (khi user không chỉ định); các chunk
+    // còn lại chạy song song có giới hạn để giảm thời gian trên video dài mà
+    // không đè rate limit provider.
+    let startIndex = 0
+    if (!languageHint && chunks.length > 1) {
+      chunkResults[0] = await transcribeChunk(0)
+      startIndex = 1
+      voteLanguage(chunkResults[0].detected, chunkResults[0].segmentCount)
+      if (!language || language === 'unknown') language = chunkResults[0].detected || language
+    }
+    const pending = Array.from({ length: chunks.length - startIndex }, (_, k) => k + startIndex)
+    await mapWithConcurrency(pending, sttConcurrency, async (i) => {
+      const result = await transcribeChunk(i)
+      chunkResults[i] = result
+      // Vote theo segment-count (bỏ qua chunk silence/rỗng); explicit hint giữ nguyên.
+      voteLanguage(result.detected, result.segmentCount)
+      if (!language || language === 'unknown') language = result.detected || language
+    })
   })
+
+  for (const result of chunkResults) {
+    if (result) rawSegments.push(...result.segments)
+  }
 
   // Stitch overlap window: chunk overlap is STT_OVERLAP_SEC (15s), so allow
   // negative gaps down to -15s; forward discontinuity stays tight (1.0s).
   const stitched = dedupeOverlapSegments(rawSegments, { windowSec: 1.0, overlapSec: STT_OVERLAP_SEC })
-  const segments = stitched.map((s) => ({
+  // Cross-check với VAD: bỏ segment nằm hoàn toàn ngoài vùng có tiếng nói
+  // (hallucination trên nhạc/im lặng) và kẹp biên tràn vào khoảng lặng.
+  const speechFiltered = filterSegmentsBySpeech(stitched, speechRegions, { durationSec })
+  const snapped = snapSegmentsToSpeech(speechFiltered, speechRegions)
+  // Gộp/tách cấu trúc: câu quá dài → nhiều cue ngắn tại ranh giới câu; mảnh vụn
+  // quá ngắn → gộp; không đổi từ ngữ (chỉ timing + gộp chuỗi).
+  const cleaned = cleanupSttSegments(snapped, { maxDurSec: 12, minDurSec: 0.8 })
+  const segments = cleaned.map((s) => ({
     id: uuidv4(),
     project_id: project.id,
     index_num: 0, // reassigned below to keep ordering deterministic

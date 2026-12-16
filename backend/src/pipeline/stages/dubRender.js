@@ -17,6 +17,7 @@ import {
   projectDir, ensureDir, stageSourceMedia, toStorageKey, round3, parseParams,
 } from '../context.js'
 import { assertTranslateComplete } from './dubTranslate.js'
+import { refineSubtitleCues } from '../speechRegions.js'
 import { subtitleStyleToAss } from '../../lib/subtitleStyle.js'
 import { renderTimeoutMs, STALL_TIMEOUT_MS } from '../../lib/renderBudget.js'
 import { resolveProjectSubtitleStyle } from '../../services/subtitleStyleService.js'
@@ -95,7 +96,15 @@ export async function dubRender(ctx) {
   if (segments.length) {
     await assertRunOwner(project.id, runToken)
     const style = await resolveProjectSubtitleStyle(project.id, params)
-    const assPath = buildAss(dir, segments, style, {
+    // Căn cue theo vùng có tiếng nói thật (nếu dub.ingest đã phát hiện): phụ đề
+    // vào đúng lúc người nói bắt đầu/kết thúc, không tràn vào khoảng lặng.
+    let speechRegions = []
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(dir, 'speech_regions.json'), 'utf8'))
+      speechRegions = Array.isArray(raw?.regions) ? raw.regions : []
+    } catch (_) {}
+    const cues = refineSubtitleCues(segments, speechRegions)
+    const assPath = buildAss(dir, cues, style, {
       width: info.width || 1280,
       height: info.height || 720,
       title: project.title,
@@ -105,6 +114,9 @@ export async function dubRender(ctx) {
       timeout: renderTimeoutMs(totalSec),
       stallTimeout: STALL_TIMEOUT_MS,
       signal,
+      // burned.mp4 là file trung gian (mux audio ngay sau đó) → không cần
+      // faststart, tránh ffmpeg ghi lại toàn bộ file thêm một lần.
+      faststart: false,
       onProgress: (sec) => {
         if (!(totalSec > 0)) return
         setProgress(30 + Math.min(29, Math.floor((Number(sec) / totalSec) * 29)))

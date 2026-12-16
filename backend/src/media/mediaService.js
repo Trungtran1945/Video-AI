@@ -365,13 +365,15 @@ export async function normalizeLoudness(inFile, out, targetLufs = -16) {
 }
 
 // Burn-in phụ đề ASS có \pos định vị theo bbox cũ (docs/07 §2.14).
-export async function burnSubtitlesStyled(inFile, assPath, out, { timeout = 0, signal, stallTimeout = 0, onProgress } = {}) {
+// faststart mặc định bật cho output cuối; file trung gian (dub.render burn rồi
+// mux audio) nên truyền false để tránh ffmpeg ghi lại toàn file lần nữa.
+export async function burnSubtitlesStyled(inFile, assPath, out, { timeout = 0, signal, stallTimeout = 0, onProgress, faststart = true } = {}) {
   ensureDir(out)
   const cwd = path.dirname(assPath)
   const base = path.basename(assPath)
   const build = (encoder) => [
     '-y', '-i', inFile, '-vf', `ass=${base}`,
-    ...encoderArgs(encoder), '-movflags', '+faststart', out,
+    ...encoderArgs(encoder), ...(faststart ? ['-movflags', '+faststart'] : []), out,
   ]
   const opts = { cwd, timeout, signal, stallTimeout, onProgress }
   const encoder = await selectVideoEncoder()
@@ -672,7 +674,39 @@ export async function encodeVideo(argsWithoutEncoderAndOutput, out) {
   }
 }
 
+// Phát hiện khoảng lặng bằng FFmpeg silencedetect (một lượt decode audio, rẻ).
+// Trả về { durationSec, silences: [{startSec,endSec}] } để tầng pipeline tự
+// suy ra speech regions. Không throw khi duration không đọc được.
+export async function detectSilenceIntervals(file, { noiseDb = -35, minSilenceSec = 0.5, signal } = {}) {
+  const info = await probe(file)
+  const durationSec = Number(info.durationSec) || 0
+  if (!(durationSec > 0)) return { durationSec: 0, silences: [] }
+  const { stderr } = await ffmpeg([
+    '-hide_banner', '-nostats', '-i', file,
+    '-af', `silencedetect=noise=${noiseDb}dB:d=${minSilenceSec}`,
+    '-f', 'null', '-',
+  ], { signal })
+  const silences = []
+  let open = null
+  for (const line of String(stderr || '').split(/\r?\n/)) {
+    const startMatch = line.match(/silence_start:\s*(-?\d+(?:\.\d+)?)/)
+    if (startMatch) {
+      open = Math.max(0, Number(startMatch[1]))
+      continue
+    }
+    const endMatch = line.match(/silence_end:\s*(-?\d+(?:\.\d+)?)/)
+    if (endMatch && open !== null) {
+      const endSec = Math.min(durationSec, Number(endMatch[1]))
+      if (endSec > open) silences.push({ startSec: open, endSec })
+      open = null
+    }
+  }
+  if (open !== null && durationSec > open) silences.push({ startSec: open, endSec: durationSec })
+  return { durationSec, silences }
+}
+
 export default {
+  detectSilenceIntervals,
   extractAudio,
   sliceAudio,
   compressAudioForUpload,

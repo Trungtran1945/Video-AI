@@ -3,10 +3,16 @@
 // issues join the existing TRANSLATE_NEEDS_REVIEW quarantine; everything else
 // is a warning surfaced in job.result for manual fix.
 import { callProvider } from '../lib/callProvider.js'
+import { mapWithConcurrency } from '../lib/asyncPool.js'
 import { extractJsonBlock } from './context.js'
 
 export const QA_CHECKS = ['accuracy', 'fluency', 'terminology', 'length', 'timing']
 const BLOCK_ALLOW = new Set(['BLOCK_APPROVAL', 'BLOCK_PUBLISH', 'BLOCK_RENDER'])
+// AI QA chạy song song có giới hạn: mỗi chunk 10 cặp là độc lập, không chờ nhau.
+export const QA_CONCURRENCY = (() => {
+  const v = Number(process.env.TRANSLATE_QA_CONCURRENCY)
+  return Number.isFinite(v) && v > 0 ? Math.min(8, Math.floor(v)) : 3
+})()
 
 // Deterministic QA — pure, no I/O. Always runs, even when the LLM is down.
 export function runDeterministicQa(segments, translationsById) {
@@ -89,13 +95,13 @@ function normalizeBlocking(actions) {
 
 // Best-effort AI QA. Never throws — returns null when the LLM is unavailable
 // or the output is unparseable (deterministic guards still apply).
+// Các chunk 10 cặp chạy song song có giới hạn (QA_CONCURRENCY); một chunk lỗi
+// không làm mất kết quả của các chunk khác.
 export async function runAiQa(llm, pairs, { job, projectId, userId } = {}) {
   if (!llm || !pairs?.length) return null
-  const all = []
-  let scoreSum = 0
-  let scoreN = 0
-  for (let i = 0; i < pairs.length; i += 10) {
-    const chunk = pairs.slice(i, i + 10)
+  const chunks = []
+  for (let i = 0; i < pairs.length; i += 10) chunks.push(pairs.slice(i, i + 10))
+  const outcomes = await mapWithConcurrency(chunks, QA_CONCURRENCY, async (chunk) => {
     let res = null
     try {
       res = await callProvider({
@@ -106,20 +112,21 @@ export async function runAiQa(llm, pairs, { job, projectId, userId } = {}) {
       })
     } catch (err) {
       console.warn(`[translateQa] AI QA chunk failed (best-effort): ${String(err?.message || err).slice(0, 150)}`)
-      return all.length ? { issues: all, score: scoreN ? scoreSum / scoreN : null } : null
+      return { issues: [], score: null }
     }
     let payload = null
     try {
       const text = String(res?.text || '').replace(/^[\s\S]*?```(?:json)?\s*/i, '').replace(/```[\s\S]*$/, '').trim()
       payload = extractJsonBlock(text) || JSON.parse(text)
     } catch (_) { payload = null }
-    if (!payload || typeof payload !== 'object') continue
+    if (!payload || typeof payload !== 'object') return { issues: [], score: null }
+    const issues = []
     const raw = Array.isArray(payload.issues) ? payload.issues : []
     for (const it of raw) {
       if (!it || typeof it !== 'object') continue
       const ref = chunk[Number(it.id) - 1] || chunk[0]
       const sev = String(it.severity || 'medium').toLowerCase()
-      all.push({
+      issues.push({
         segmentId: ref?.segmentId || null,
         index: ref?.index ?? null,
         type: String(it.type || 'accuracy').toLowerCase(),
@@ -131,12 +138,16 @@ export async function runAiQa(llm, pairs, { job, projectId, userId } = {}) {
         blockingActions: normalizeBlocking(it.blocking_actions || it.blockingActions),
       })
     }
-    if (Number.isFinite(Number(payload.score))) {
-      scoreSum += Math.max(0, Math.min(1, Number(payload.score)))
-      scoreN++
-    }
-  }
-  return { issues: all, score: scoreN ? scoreSum / scoreN : null }
+    const score = Number.isFinite(Number(payload.score))
+      ? Math.max(0, Math.min(1, Number(payload.score)))
+      : null
+    return { issues, score }
+  })
+  const all = outcomes.flatMap((o) => o.issues)
+  const scores = outcomes.map((o) => o.score).filter((s) => s !== null)
+  const score = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null
+  if (!all.length && score === null) return null
+  return { issues: all, score }
 }
 
 export function blockingRenderIndexes(issues) {

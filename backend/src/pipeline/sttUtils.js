@@ -8,6 +8,15 @@ import fs from 'node:fs'
 export const STT_CHUNK_SEC = 300
 export const STT_OVERLAP_SEC = 15
 
+// Số chunk STT gọi song song tối đa. Chunk đầu luôn chạy riêng để chốt ngôn ngữ
+// (khi user không chỉ định), các chunk sau chạy song song có giới hạn để không
+// đè rate limit provider. STT_CONCURRENCY=1 → hành vi tuần tự như cũ.
+export function getSttConcurrency(env = process.env) {
+  const parsed = Number.parseInt(String(env.STT_CONCURRENCY ?? ''), 10)
+  if (!Number.isFinite(parsed) || parsed <= 0) return 3
+  return Math.min(8, parsed)
+}
+
 // Whisper expects ISO-639-1 ('vi', 'zh', 'en'...). 'auto'/''/unknown →
 // undefined so the API auto-detects instead of erroring on bad codes.
 export function normalizeSttLanguage(value) {
@@ -374,6 +383,7 @@ export default {
   STT_CHUNK_SEC,
   STT_OVERLAP_SEC,
   STT_SANITY_TOLERANCE_SEC,
+  getSttConcurrency,
   normalizeSttLanguage,
   resolveSttSourceLanguage,
   buildSttChunks,
