@@ -34,6 +34,8 @@ backend/data/
 *.db.backup
 *.db.writer.lock
 backend/storage/
+storage-quarantine-*/
+storage-cleanup-report*.json
 
 # ===== Logs =====
 logs/
@@ -62,6 +64,11 @@ transflow/
 *.mov
 *.webm
 *.avi
+docs/video_test/
+
+# ===== Tool artifacts =====
+.graphify_*
+graphify-out/
 
 # ===== Test artifacts =====
 media_composer_studio.png
