@@ -96,7 +96,8 @@ export async function summaryTranscribe(ctx) {
     let res
     try {
       const out = await withProviderFailover(
-        { capability: 'STT', candidates: asrCandidates, maxAttempts: Math.min(4, asrCandidates.length) },
+        // P1: như dub.stt — ASR thường chỉ 1 candidate hiệu lực, retry transient cùng key tối đa 2 lần.
+        { capability: 'STT', candidates: asrCandidates, maxAttempts: Math.min(4, asrCandidates.length), transientSameCandidateRetries: 2 },
         (cand) => callProvider({
           provider: cand.id,
           type: 'asr',

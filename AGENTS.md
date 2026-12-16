@@ -48,7 +48,7 @@ When designing and developing frontend interfaces:
   - `SUMMARY`: `summary.transcribe → summary.sceneDetect → summary.analyze → summary.script → summary.align → summary.tts → summary.subtitle → summary.render`
   - `TRANSLATE_DUB`: `dub.ingest → dub.stt → dub.merge → dub.translate → dub.ttsAlign → dub.render` (`dub.ttsAlign` skipped when dubbing disabled or `audioMode=ORIGINAL_ONLY`)
   - `SCRIPT_TO_VIDEO`: `script.ingest → script.analyze → script.tts → script.image → script.align → script.subtitle → script.render`
-  - `MEDIA_COMPOSER`: `composer.ingest → composer.prepare → composer.render`
+  - `MEDIA_COMPOSER`: `composer.ingest → composer.prepare → composer.render` (bản Threads tự động khi `params.threadsUrl` có mặt: `composer.fetch → composer.tts → composer.ingest → composer.prepare → composer.render`)
 - **Workers/queue:** BullMQ + Redis (`src/queue/`). `docker-compose.yml` services: `redis` (6379), `api` (3001), `worker` (profile `scale`), `web` (80). Redis NOT guaranteed running locally — probe via `npm run check:redis` or `/health`, never assume.
 - **Database:** Pure PostgreSQL 16+ (`pg.Pool`) via `DATABASE_URL=postgresql://...` (`.env`/compose). SQLite (`sql.js`) is completely removed (no SQLite fallback, no SQLite in tests or runtime). Schema in `src/db/postgresSchema.sql`, migrations tracked via `schema_migrations`, seeds in `src/db/seed.js`.
 - **FFmpeg:** via `src/media/ffmpeg.js` (+ `FFMPEG_PATH` in `backend/.env`). Probe `ffmpeg -version` / `ffprobe -version` (9.0.1-full_build confirmed 2026-10-28) — never assume; mark checks SKIP/BLOCKED if missing.

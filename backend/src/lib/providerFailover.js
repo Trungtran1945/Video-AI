@@ -69,7 +69,12 @@ export function classifyAggregateFailover(attempted) {
   return 'MIXED'
 }
 
-export async function withProviderFailover({ capability = '', candidates = [], maxAttempts = 4, onAttempt }, fn) {
+// Retry cùng candidate trong stage chỉ cho hint ngắn: hint dài hơn ngưỡng này
+// được để tầng runner park tới đúng mốc Retry-After (P0) thay vì ngủ chờ ở đây.
+const TRANSIENT_SAME_CANDIDATE_MAX_WAIT_MS = 10_000
+const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+export async function withProviderFailover({ capability = '', candidates = [], maxAttempts = 4, onAttempt, transientSameCandidateRetries = 0, transientRetryWaitMs = null }, fn) {
   const list = Array.isArray(candidates) ? candidates.filter(Boolean) : []
   if (!list.length) {
     const e = new Error(`NO_PROVIDER_AVAILABLE: không có provider cho ${capability || 'capability'}`)
@@ -96,34 +101,69 @@ export async function withProviderFailover({ capability = '', candidates = [], m
     seen.add(key)
     deduped.push(cand)
   }
-  for (const cand of deduped.slice(0, Math.max(1, maxAttempts))) {
+  const tries = deduped.slice(0, Math.max(1, maxAttempts))
+  for (let idx = 0; idx < tries.length; idx++) {
+    const cand = tries[idx]
     const key = providerKeyOf(cand)
     attempt++
     recordProviderResolution(capability, key)
     if (typeof onAttempt === 'function') {
       try { onAttempt({ attempt, provider: cand.id, apiKeyId: cand.apiKeyId }) } catch (_) {}
     }
-    try {
-      const result = await fn(cand, { attempt })
-      return { result, provider: cand, attempt }
-    } catch (err) {
-      const cls = classifyProviderError(err)
-      let retryAfterMs = null
+    // P1 (opt-in): chỉ candidate cuối mới retry cùng mình khi lỗi transient —
+    // còn candidate khác thì failover sang đó nhanh hơn backoff chờ cùng key.
+    // Mặc định 0 → hành vi cũ nguyên vẹn cho mọi capability không bật tùy chọn.
+    const isLastCandidate = idx === tries.length - 1
+    const maxSameCandidateRetries = isLastCandidate
+      ? Math.max(0, Math.floor(Number(transientSameCandidateRetries) || 0))
+      : 0
+    let result
+    let succeeded = false
+    let lastErr = null
+    let lastCls = null
+    let sameCandidateRetriesUsed = 0
+    for (let retryIdx = 0; retryIdx <= maxSameCandidateRetries; retryIdx++) {
       try {
-        const ms = retryDelayMs(err, 0)
-        if (Number.isFinite(ms) && ms > 0) retryAfterMs = ms
-      } catch (_) {}
-      errors.push({ provider: cand.id, apiKeyId: cand.apiKeyId || null, code: cls.code, kind: cls.kind, retryable: cls.retryable === true, attempt, retryAfterMs, message: String(err?.message || '').slice(0, 300) })
-      if (!isFailoverError(err)) throw err
-      reportProviderFailure(
-        { provider: cand.id, apiKeyId: cand.apiKeyId, errorCode: cls.code },
-        { capability, attempt, error: err }
-      )
-      excludeProviderInScope(key)
-      // Quota/auth/model: never retry same key (already excluded); try next.
-      // Rate/timeout/network: also try next provider first (faster than backoff).
-      continue
+        result = await fn(cand, { attempt })
+        succeeded = true
+        break
+      } catch (err) {
+        lastErr = err
+        lastCls = classifyProviderError(err)
+        if (!isFailoverError(err)) throw err
+        const canRetrySame = retryIdx < maxSameCandidateRetries && lastCls.retryable === true
+        if (!canRetrySame) break
+        const hintedMs = retryDelayMs(err, 0)
+        // Hint dài: không ngủ chờ trong stage — kết thúc bằng NO_PROVIDER
+        // (ALL_TRANSIENT) để runner park tới đúng mốc Retry-After.
+        if (hintedMs > TRANSIENT_SAME_CANDIDATE_MAX_WAIT_MS) break
+        let waitMs
+        if (typeof transientRetryWaitMs === 'function') {
+          waitMs = Number(transientRetryWaitMs(err, retryIdx))
+        } else {
+          waitMs = hintedMs > 0 ? hintedMs : Math.min(500 * 2 ** retryIdx, TRANSIENT_SAME_CANDIDATE_MAX_WAIT_MS)
+        }
+        sameCandidateRetriesUsed++
+        if (Number.isFinite(waitMs) && waitMs > 0) await sleepMs(waitMs)
+      }
     }
+    if (succeeded) return { result, provider: cand, attempt }
+    const err = lastErr
+    const cls = lastCls
+    let retryAfterMs = null
+    try {
+      const ms = retryDelayMs(err, 0)
+      if (Number.isFinite(ms) && ms > 0) retryAfterMs = ms
+    } catch (_) {}
+    errors.push({ provider: cand.id, apiKeyId: cand.apiKeyId || null, code: cls.code, kind: cls.kind, retryable: cls.retryable === true, attempt, retryAfterMs, sameCandidateRetries: sameCandidateRetriesUsed, message: String(err?.message || '').slice(0, 300) })
+    reportProviderFailure(
+      { provider: cand.id, apiKeyId: cand.apiKeyId, errorCode: cls.code },
+      { capability, attempt, error: err }
+    )
+    excludeProviderInScope(key)
+    // Quota/auth/model: never retry same key (already excluded); try next.
+    // Rate/timeout/network: also try next provider first (faster than backoff).
+    continue
   }
   const first = errors[0]
   const e = new Error(

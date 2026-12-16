@@ -45,6 +45,8 @@ export const YOUTUBE_UNVERIFIED_MAX_DURATION_SEC = 15 * 60;
     'script.subtitle': { label: 'Tạo phụ đề SRT/ASS', icon: 'Captions' },
     'script.render': { label: 'Kết xuất video MP4', icon: 'Video' },
     // MEDIA_COMPOSER pipeline
+    'composer.fetch': { label: 'Lấy bài Threads', icon: 'Link2' },
+    'composer.tts': { label: 'Tạo giọng đọc', icon: 'Mic' },
     'composer.ingest': { label: 'Kiểm tra tư liệu', icon: 'FileCheck' },
     'composer.prepare': { label: 'Chuẩn bị media', icon: 'Sliders' },
     'composer.render': { label: 'Kết xuất video MP4', icon: 'Video' },
@@ -67,6 +69,14 @@ export const YOUTUBE_UNVERIFIED_MAX_DURATION_SEC = 15 * 60;
   ];
 
   export const COMPOSER_STAGES = [
+    'composer.ingest',
+    'composer.prepare',
+    'composer.render',
+  ];
+
+  export const COMPOSER_THREADS_STAGES = [
+    'composer.fetch',
+    'composer.tts',
     'composer.ingest',
     'composer.prepare',
     'composer.render',

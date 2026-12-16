@@ -211,6 +211,17 @@ export async function dubTtsAlign(ctx) {
 
     const segKey = sanitizeSegmentId(seg.id)
     const finalPath = path.join(segDir, `seg_fit_${segKey}.wav`)
+    const slotDur = Math.max(0.2, Number(seg.end_sec) - Number(seg.start_sec))
+    const nextStart = segments[i + 1] ? Number(segments[i + 1].start_sec) : Infinity
+    // TransFlow pause-expansion: Dòng phụ đề sở hữu slot của nó + khoảng lặng (pause)
+    // trước câu tiếp theo (chừa buffer 60ms) để không bị ép tốc độ giả hoặc rút gọn oan uổng.
+    const roomDur = Math.max(slotDur, nextStart !== Infinity ? Math.max(slotDur, nextStart - 0.06 - Number(seg.start_sec)) : slotDur + 2.0)
+    // Trần VẬT LÝ của file wav: placeSegments chỉ kẹp metadata (endAtSec) về mốc câu kế,
+    // còn buildDubTrack kiểm tra độ dài file thật → file phải bị cắt theo cùng trần này
+    // (chừa 60ms; sàn 0.1s để còn nghe được) nếu không sẽ BLOCK_RENDER overlap.
+    const physicalCap = nextStart !== Infinity
+      ? Math.max(0.1, nextStart - 0.06 - Number(seg.start_sec))
+      : slotDur + 2.0
 
     // Checkpoint resume: If segment already synthesized & attached in previous run, reuse it
     let reused = false
@@ -218,7 +229,19 @@ export async function dubTtsAlign(ctx) {
       try {
         const existingAudio = await queryOne('SELECT id, duration_sec, provider FROM audios WHERE id = ? AND project_id = ?', [seg.tts_audio_id, project.id])
         if (existingAudio && fs.existsSync(finalPath)) {
-          const probeDur = (await probe(finalPath)).durationSec
+          let probeDur = (await probe(finalPath)).durationSec
+          // File tái dùng từ run trước có thể dài hơn trần hiện tại (slot hẹp hơn,
+          // hoặc được fit theo pause cũ) → cắt về trần để timeline vật lý không chồng.
+          if (probeDur > physicalCap + 1e-3) {
+            try {
+              const capped = path.join(segDir, `seg_fit_${segKey}_cap.wav`)
+              await trimWavToDur(finalPath, capped, physicalCap)
+              try { fs.unlinkSync(finalPath) } catch (_) {}
+              try { fs.renameSync(capped, finalPath) } catch (_) {}
+              const cappedDur = (await probe(finalPath)).durationSec
+              if (cappedDur > 0.05) probeDur = cappedDur
+            } catch (_) {}
+          }
           if (probeDur > 0.05) {
             // Verify provider & voice fingerprint
             const cand = ttsCandidates.find((c) => c.id === existingAudio.provider) || ttsCandidates[0]
@@ -271,11 +294,6 @@ export async function dubTtsAlign(ctx) {
       }
     }
 
-    const slotDur = Math.max(0.2, Number(seg.end_sec) - Number(seg.start_sec))
-    const nextStart = segments[i + 1] ? Number(segments[i + 1].start_sec) : Infinity
-    // TransFlow pause-expansion: Dòng phụ đề sở hữu slot của nó + khoảng lặng (pause)
-    // trước câu tiếp theo (chừa buffer 60ms) để không bị ép tốc độ giả hoặc rút gọn oan uổng.
-    const roomDur = Math.max(slotDur, nextStart !== Infinity ? Math.max(slotDur, nextStart - 0.06 - Number(seg.start_sec)) : slotDur + 2.0)
     let translation = seg.translation
 
     // Bounded retry cho TTS transient (tối đa 1 retry = 2 attempts).
@@ -363,7 +381,7 @@ export async function dubTtsAlign(ctx) {
 
         let finalDur = (await probe(finalPath)).durationSec || fit.effectiveDurSec
         // Physical consistency: audio thật không được tràn sang segment kế (chừa 60ms gap)
-        const maxAllowed = Math.max(slotDur, nextStart !== Infinity ? Math.max(0.1, nextStart - 0.06 - Number(seg.start_sec)) : slotDur + 2.0)
+        const maxAllowed = physicalCap
         if (finalDur > maxAllowed) {
           const trimmed = path.join(segDir, `seg_fit_${segKey}_trim.wav`)
           await trimWavToDur(finalPath, trimmed, maxAllowed)

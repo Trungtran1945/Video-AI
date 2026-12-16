@@ -18,6 +18,40 @@ function retentionBackoffMs() {
   return 60 * 60 * 1000
 }
 
+function toStorageKey(abs) {
+  return path.relative(config.storageDir, abs).split(path.sep).join('/')
+}
+
+// Mọi storage_key của project này (mirror REF_COLUMNS trong projectCleanup.js
+// + script_key). Chỉ dùng để KHÔNG xóa file trung gian còn được tham chiếu.
+async function collectReferencedKeys(projectId) {
+  const keys = new Set()
+  const scopes = [
+    ['projects', 'source_video_key', 'id'],
+    ['projects', 'template_video_key', 'id'],
+    ['projects', 'script_key', 'id'],
+    ['assets', 'storage_key', 'project_id'],
+    ['scenes', 'thumbnail_key', 'project_id'],
+    ['audios', 'storage_key', 'project_id'],
+    ['subtitles', 'storage_key', 'project_id'],
+    ['outputs', 'storage_key', 'project_id'],
+    ['outputs', 'thumbnail_key', 'project_id'],
+  ]
+  for (const [table, col, scopeCol] of scopes) {
+    try {
+      const rows = await query(`SELECT ${col} AS k FROM ${table} WHERE ${scopeCol} = ? AND ${col} IS NOT NULL`, [projectId])
+      for (const r of rows || []) {
+        if (!r.k) continue
+        let k = String(r.k).trim().replace(/\\/g, '/')
+        if (k.startsWith('/storage/')) k = k.slice('/storage/'.length)
+        else if (k.startsWith('storage/')) k = k.slice('storage/'.length)
+        if (k) keys.add(k)
+      }
+    } catch (_) {}
+  }
+  return keys
+}
+
 // Canonical terminal states eligible for retention cleanup.
 // CANCELLED is excluded by policy (cancel path cleans immediately in
 // cancelProjectUseCase). 'success' is a legacy job-status leak kept in the
@@ -27,9 +61,13 @@ const RETENTION_WHERE_STATUSES = [...PROJECT_RETAINABLE_STATUSES, 'success']
 
 /**
  * CleanupWorker — Cron repeatable job: cleanup.sweep
- * Quét projects.expires_at < cutoff AND status IN ('completed', 'failed')
- * (+ legacy 'success' compat). Xóa file trung gian trong storage/projects/{id}
- * (tmp/frames/thumbs/audios), giữ lại Output.
+ * Quét projects hết hạn lưu trữ AND status IN ('completed', 'failed')
+ * (+ legacy 'success' compat). Hết hạn tính theo expires_at < cutoff; khi
+ * expires_at NULL (app không đặt cột này khi kết thúc) fallback theo
+ * COALESCE(updated_at, created_date) < cutoff. Xóa file trung gian trong
+ * storage/projects/{id} (tmp/frames/thumbs/audios + source_norm.wav,
+ * voice_vol_test.wav, audio_segments/, mask_frames/ chưa được DB tham chiếu),
+ * giữ lại Output, final.mp4 và assets/.
  * Projects CANCELLED: dọn ngay lập tức (trong cancelProjectUseCase), không quét ở đây.
  *
  * Failure semantics: filesystem cleanup bắt buộc fail → GIỮ expires_at
@@ -55,18 +93,21 @@ export async function processCleanup(_job) {
   const placeholders = RETENTION_WHERE_STATUSES.map(() => '?').join(', ')
   let expiredProjects = []
   try {
+    // expires_at là đường chính; app hiện không đặt expires_at khi project kết thúc
+    // nên fallback theo COALESCE(updated_at, created_date) cho project terminal quá hạn lưu trữ.
     expiredProjects = await query(
-      `SELECT id, status, user_id FROM projects
-       WHERE expires_at IS NOT NULL AND expires_at < ?
-       AND status IN (${placeholders})
-       AND (next_cleanup_attempt_at IS NULL OR next_cleanup_attempt_at <= ?)`,
-      [cutoffISO, ...RETENTION_WHERE_STATUSES, nowISO]
+      `SELECT id, status, user_id, expires_at FROM projects
+       WHERE status IN (${placeholders})
+       AND (next_cleanup_attempt_at IS NULL OR next_cleanup_attempt_at <= ?)
+       AND ((expires_at IS NOT NULL AND expires_at < ?)
+         OR (expires_at IS NULL AND COALESCE(updated_at, created_date) < ?))`,
+      [...RETENTION_WHERE_STATUSES, nowISO, cutoffISO, cutoffISO]
     )
   } catch (err) {
-    // DB cũ chưa có cột next_cleanup_attempt_at → fallback không backoff gate.
-    if (err?.message?.includes('no such column')) {
+    // DB cũ thiếu cột (SQLite: 'no such column'; PostgreSQL: 42703) → fallback expires_at thuần.
+    if (err?.message?.includes('no such column') || err?.code === '42703') {
       expiredProjects = await query(
-        `SELECT id, status, user_id FROM projects
+        `SELECT id, status, user_id, expires_at FROM projects
          WHERE expires_at IS NOT NULL AND expires_at < ? AND status IN (${placeholders})`,
         [cutoffISO, ...RETENTION_WHERE_STATUSES]
       )
@@ -83,30 +124,41 @@ export async function processCleanup(_job) {
     // Trusted-root invariant: recursive deletes may only touch storage/projects/.
     const trusted = isPathInside(path.join(config.storageDir, 'projects'), dir)
 
-    // Clean up intermediate files (keep outputs)
+    // Clean up intermediate files (keep outputs and DB-referenced files)
     let fsFailed = false
     let fsError = null
+    let didClean = false
     try {
       if (trusted && fs.existsSync(dir)) {
-        // Remove tmp directory contents
-        const tmpDir = path.join(dir, 'tmp')
-        if (fs.existsSync(tmpDir)) {
-          fs.rmSync(tmpDir, { recursive: true, force: true })
+        const rmPath = (abs) => { fs.rmSync(abs, { recursive: true, force: true }); didClean = true }
+        // Thư mục trung gian thuần (giữ nguyên hành vi cũ)
+        for (const sub of ['tmp', 'frames', 'thumbs', 'audios']) {
+          const subDir = path.join(dir, sub)
+          if (fs.existsSync(subDir)) rmPath(subDir)
         }
-        // Remove frames directory (OCR)
-        const framesDir = path.join(dir, 'frames')
-        if (fs.existsSync(framesDir)) {
-          fs.rmSync(framesDir, { recursive: true, force: true })
+        // File/thư mục trung gian thực tế trong storage/projects/<id>: chỉ xóa
+        // khi KHÔNG còn được DB tham chiếu. final.mp4 và assets/ luôn giữ nguyên.
+        const referencedKeys = await collectReferencedKeys(project.id)
+        for (const name of ['source_norm.wav', 'voice_vol_test.wav']) {
+          const abs = path.join(dir, name)
+          if (fs.existsSync(abs) && !referencedKeys.has(toStorageKey(abs))) rmPath(abs)
         }
-        // Remove thumbs directory
-        const thumbsDir = path.join(dir, 'thumbs')
-        if (fs.existsSync(thumbsDir)) {
-          fs.rmSync(thumbsDir, { recursive: true, force: true })
-        }
-        // Remove intermediate audio files but keep final outputs
-        const audioDir = path.join(dir, 'audios')
-        if (fs.existsSync(audioDir)) {
-          fs.rmSync(audioDir, { recursive: true, force: true })
+        for (const sub of ['audio_segments', 'mask_frames']) {
+          const subDir = path.join(dir, sub)
+          if (!fs.existsSync(subDir)) continue
+          const stack = [subDir]
+          while (stack.length) {
+            const cur = stack.pop()
+            for (const e of fs.readdirSync(cur, { withFileTypes: true })) {
+              const abs = path.join(cur, e.name)
+              if (e.isDirectory()) stack.push(abs)
+              else if (e.isFile() && !referencedKeys.has(toStorageKey(abs))) {
+                fs.unlinkSync(abs)
+                didClean = true
+              }
+            }
+          }
+          try { fs.rmdirSync(subDir) } catch (_) {}
         }
       }
     } catch (err) {
@@ -137,6 +189,10 @@ export async function processCleanup(_job) {
       }))
       continue
     }
+
+    // Đường fallback (expires_at NULL): không còn gì để dọn thì bỏ qua, tránh
+    // đếm trùng ở mọi sweep sau. Đường expires_at giữ hành vi cũ (clear dấu hiệu).
+    if (!didClean && !project.expires_at) continue
 
     // Success: clear both expires_at (done marker) and backoff gate.
     try {

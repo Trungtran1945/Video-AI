@@ -2,49 +2,15 @@ import fs from 'node:fs'
 import path from 'path'
 import { v4 as uuidv4 } from 'uuid'
 import { query, run } from '../../db/query.js'
-import { projectDir, ensureDir, toStorageKey, dimsForAspect } from '../context.js'
+import { projectDir, ensureDir, toStorageKey, dimsForAspect, parseParams } from '../context.js'
 import { buildCuesFromWindows, toSrt } from './summarySubtitle.js'
-import { sanitizeSubtitleText } from '../../lib/xssSanitizer.js'
+import { buildCuesAss } from '../../lib/subtitleAss.js'
+import { resolveProjectSubtitleStyle } from '../../services/subtitleStyleService.js'
 
-function assTimestamp(sec) {
-  const totalCs = Math.max(0, Math.round(Number(sec) * 100))
-  const cs = totalCs % 100
-  const totalSec = Math.floor(totalCs / 100)
-  const s = totalSec % 60
-  const m = Math.floor(totalSec / 60) % 60
-  const h = Math.floor(totalSec / 3600)
-  const pad = (n, w = 2) => String(n).padStart(w, '0')
-  return `${h}:${pad(m)}:${pad(s)}.${pad(cs)}`
-}
-
-function escapeAssText(text) {
-  return sanitizeSubtitleText(text, 'ass')
-}
-
-export function toAss(cues, { width = 1920, height = 1080 } = {}) {
-  const w = Math.max(1, Math.round(width))
-  const h = Math.max(1, Math.round(height))
-  const fontSize = Math.round(48 * Math.min(w, h) / 1080) || 48
-  const marginV = Math.max(24, Math.round(h * 0.04))
-  const lines = [
-    '[Script Info]',
-    'ScriptType: v4.00+',
-    `PlayResX: ${w}`,
-    `PlayResY: ${h}`,
-    'WrapStyle: 0',
-    'ScaledBorderAndShadow: yes',
-    '',
-    '[V4+ Styles]',
-    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Script,Arial,${fontSize},&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,${marginV},1`,
-    '',
-    '[Events]',
-    'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-  ]
-  for (const cue of cues) {
-    lines.push(`Dialogue: 0,${assTimestamp(cue.start)},${assTimestamp(cue.end)},Script,,0,0,0,,${escapeAssText(cue.text)}`)
-  }
-  return lines.join('\n') + '\n'
+// script.subtitle ASS: cùng một builder với SUMMARY/DUB để style người dùng
+// (màu chữ + nền ôm theo chữ) được áp giống nhau ở mọi mode.
+export function toAss(cues, { width = 1920, height = 1080, style, title } = {}) {
+  return buildCuesAss(cues, { width, height, style, title })
 }
 
 // script.subtitle — SRT for download plus ASS for burned-in render. Cue timing
@@ -88,7 +54,8 @@ export async function scriptSubtitle(ctx) {
   const assPath = path.join(dir, 'subtitles.ass')
   fs.writeFileSync(srtPath, '\uFEFF' + toSrt(cues), 'utf8')
   const { width, height } = dimsForAspect(project.aspect_ratio)
-  fs.writeFileSync(assPath, toAss(cues, { width, height }), 'utf8')
+  const style = await resolveProjectSubtitleStyle(project.id, parseParams(project.params))
+  fs.writeFileSync(assPath, toAss(cues, { width, height, style, title: project.title }), 'utf8')
 
   await run('DELETE FROM subtitles WHERE project_id = ?', [project.id])
   const now = new Date().toISOString()

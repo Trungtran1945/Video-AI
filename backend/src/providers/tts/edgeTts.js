@@ -28,9 +28,11 @@ export class EdgeTts {
     this.apiKey = null // không cần key
   }
 
-  async synthesize({ text, outPath, speed = 1 }) {
+  async synthesize({ text, outPath, speed = 1, voiceId = null }) {
+    // Chỉ chấp nhận voiceId kiểu vi-VN-*Neural (chặn truyền chuỗi tùy ý vào SSML).
+    const voice = (typeof voiceId === 'string' && /^vi-VN-[A-Za-z]+Neural$/.test(voiceId)) ? voiceId : this.voice
     try {
-      const buffer = await synthesizeBuffer(text, this.voice, speed)
+      const buffer = await synthesizeBuffer(text, voice, speed)
       fs.mkdirSync(path.dirname(outPath), { recursive: true })
       fs.writeFileSync(outPath, buffer)
       const durationSec = (await probe(outPath)).durationSec
@@ -38,7 +40,7 @@ export class EdgeTts {
         audioPath: outPath,
         durationSec,
         provider: this.id,
-        model: this.voice,
+        model: voice,
         usage: { durationSec, chars: text.length },
       }
     } catch (err) {
@@ -48,7 +50,7 @@ export class EdgeTts {
         text,
         outPath,
         speed,
-        lang: this.voice.startsWith('vi') ? 'vi' : 'en',
+        lang: voice.startsWith('vi') ? 'vi' : 'en',
       })
     }
   }

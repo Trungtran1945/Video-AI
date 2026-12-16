@@ -11,6 +11,7 @@ import {
 } from '../../media/mediaService.js'
 import { ffmpeg } from '../../media/ffmpeg.js'
 import { createOutput } from '../../services/outputService.js'
+import { maybeApplyWatermark } from '../../media/watermark.js'
 import { config } from '../../config.js'
 import { assertRunOwner } from '../../services/projectAdmission.js'
 import {
@@ -817,6 +818,13 @@ export async function composerRender(ctx = {}) {
     }
   } else {
     fs.copyFileSync(mixed, finalPath)
+  }
+
+  // Watermark (khi bật trong params.watermark) — trước validate/thumbnail/output.
+  await assertRunOwner(project.id, runToken)
+  const watermarkedPath = path.join(outputsAbs, `${outId}.wm.mp4`)
+  if (await maybeApplyWatermark({ project, params: projectParams, input: finalPath, output: watermarkedPath, signal })) {
+    fs.renameSync(watermarkedPath, finalPath)
   }
 
   setProgress(92)

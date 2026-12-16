@@ -7,7 +7,7 @@ import { applyGeneratedTranslations, sanitizeTranscriptOverlaps, TranscriptRevis
 import { getProvider, listProvidersForCapability } from '../../providers/registry.js'
 import { callProvider } from '../../lib/callProvider.js'
 import { withProviderFailover } from '../../lib/providerFailover.js'
-import { classifyProviderError, ERROR_KINDS } from '../../lib/providerErrors.js'
+import { classifyProviderError, ERROR_KINDS, ERROR_CODES } from '../../lib/providerErrors.js'
 import { projectDir, extractJsonBlock, parseParams, sleepMs } from '../context.js'
 import { TRANSLATION_VERSION } from '../../lib/cacheKey.js'
 import { buildSegmentTranslatePrompt, checkGlossaryCompliance } from '../translatePrompt.js'
@@ -18,6 +18,21 @@ import { runDeterministicQa, runAiQa, blockingRenderIndexes } from '../translate
 // isCacheCompatible). Bump TRANSLATION_VERSION trong lib/cacheKey.js khi
 // đổi logic dịch để cache cũ không reuse nhầm.
 export { TRANSLATION_VERSION }
+
+// Provider-wide failure (auth/quota/model/config) mới đáng tắt toàn stage.
+// INVALID_RESPONSE từ MỘT batch (JSON hỏng, model trả sai format) là lỗi nội
+// dung — 3 vòng fallback đã cứu các dòng còn thiếu; nếu coi nó là provider
+// down thì restyle + repair bị bỏ qua cho TOÀN BỘ video (đúng incident
+// 2026-12-15: 4 câu không được repair dù chỉ 1 batch lỗi).
+export function isProviderWideFailure(err) {
+  try {
+    const cls = classifyProviderError(err)
+    if (cls.code === ERROR_CODES.PROVIDER_QUOTA_EXCEEDED) return true
+    return cls.kind === ERROR_KINDS.CONFIGURATION || cls.kind === ERROR_KINDS.PERMANENT
+  } catch (_) {
+    return false
+  }
+}
 
 // Wider context window for free tier = fewer LLM calls (docs/11 §3.1)
 function getContextWindowSec(project) {
@@ -342,7 +357,9 @@ export async function dubTranslate(ctx) {
             break
           }
         }
-        if (translated && translated !== text) {
+        // Bản dịch trùng nguyên văn chỉ hợp lệ khi câu gốc không có gì để dịch
+        // (số/mã/ký hiệu) — nếu không, giữ nguyên nhánh từ chối như cũ.
+        if (translated && (translated !== text || isInvariantCopySource(text))) {
           gtResults.set(seg.index_num, translated.trim())
           usedGtFallback = true
           consecutiveConfig = 0
@@ -404,7 +421,7 @@ export async function dubTranslate(ctx) {
       // fall back to base translations for the rest.
       if (fallback && restyleProviderError) {
         const cls = classifyProviderError(restyleProviderError)
-        if (cls.retryable === false) {
+        if (isProviderWideFailure(restyleProviderError)) {
           providerDown = true
           console.warn(`[dubTranslate] restyle provider down (${cls.code}) — skipping remaining groups`)
         }
@@ -426,8 +443,9 @@ export async function dubTranslate(ctx) {
           if (final.via === 'base') styleFallback = true
         } else if (seg.text && seg.text.trim()) {
           // Bounded repair: base hard-fail nhưng LLM có thể dịch lại đúng.
-          // Tối đa 1 lần/segment; output phải pass gate mới dùng; TRANSIENT
-          // (LLM quá tải) thì bỏ qua lặng và giữ unresolved như cũ.
+          // repairTranslationWithLlm tự giới hạn 2 lượt (lượt 2 có hint theo
+          // lỗi gate); output phải pass gate mới dùng; TRANSIENT (LLM quá tải)
+          // thì bỏ qua lặng và giữ unresolved như cũ.
           const baseVal = gtResults.get(seg.index_num)
           const gi = group.indexOf(seg)
           let repaired = null
@@ -445,7 +463,7 @@ export async function dubTranslate(ctx) {
             } catch (e) {
               repaired = null
               repairError = e
-              try { if (classifyProviderError(e).retryable === false) providerDown = true } catch (_) {}
+              if (isProviderWideFailure(e)) providerDown = true
             }
           } else {
             repairError = new Error('provider down')
@@ -458,9 +476,8 @@ export async function dubTranslate(ctx) {
           } else {
             const baseVal = gtResults.get(seg.index_num)
             const baseGate = hasHardTranslationError(seg.text, baseVal || '', targetLanguage)
-            const onlyNumberMismatch = baseVal && baseGate.hard && baseGate.errors.length > 0 &&
-              baseGate.errors.every((e) => String(e).startsWith('number mismatch'))
-            const repairNonRetryable = repairError && classifyProviderError(repairError).retryable === false
+            const onlyNumberMismatch = baseVal && baseGate.hard && onlyHardNumberMismatch(baseGate)
+            const repairNonRetryable = repairError && isProviderWideFailure(repairError)
             if (onlyNumberMismatch && repairNonRetryable) {
               generatedUpdates.push({ id: seg.id, translation: baseVal })
               translations.set(seg.id, baseVal)
@@ -571,7 +588,7 @@ export async function dubTranslate(ctx) {
         if (fixed) gtText = fixed
         else {
           const gateNow = hasHardTranslationError(seg.text, gtText, targetLanguage)
-          const onlyNumberMismatch = gateNow.errors.length > 0 && gateNow.errors.every((e) => String(e).startsWith('number mismatch'))
+          const onlyNumberMismatch = onlyHardNumberMismatch(gateNow)
           const repairNonRetryable = repairThrew // provider-level failure (quota/timeout/auth)
           if (onlyNumberMismatch && (repairNonRetryable || !repairLlm)) {
             console.warn(`[dubTranslate] segment #${seg.index_num} accepted GT base despite number mismatch: ${gateNow.errors.join(';')}`)
@@ -816,11 +833,10 @@ export async function translateMissingWithLlm(llm, missingSegments, { system, ta
           const { collected, lastErr } = await translateOneGroup(group)
           for (const [idx, txt] of collected) if (!collectedAll.has(idx)) collectedAll.set(idx, txt)
           if (lastErr) {
-            const cls = classifyProviderError(lastErr)
             // Quota/auth/model/config → stop LLM rounds, fall back to GT now.
-            if (cls.kind === ERROR_KINDS.CONFIGURATION || cls.kind === ERROR_KINDS.PERMANENT || cls.retryable === false) {
-              providerDown = true
-            }
+            // INVALID_RESPONSE (một batch JSON hỏng) KHÔNG phải provider down:
+            // round 2/3 và repair vẫn phải chạy cho các segment còn lại.
+            if (isProviderWideFailure(lastErr)) providerDown = true
           }
         }
       }
@@ -842,12 +858,9 @@ export async function translateMissingWithLlm(llm, missingSegments, { system, ta
         if (!chunk.length) continue
         const { collected, lastErr } = await translateOneGroup(chunk)
         for (const [idx, txt] of collected) if (!collectedAll.has(idx)) collectedAll.set(idx, txt)
-        if (lastErr) {
-          const cls = classifyProviderError(lastErr)
-          if (cls.kind === ERROR_KINDS.CONFIGURATION || cls.kind === ERROR_KINDS.PERMANENT || cls.retryable === false) {
-            providerDown = true
-            break
-          }
+        if (lastErr && isProviderWideFailure(lastErr)) {
+          providerDown = true
+          break
         }
       }
     }
@@ -860,12 +873,9 @@ export async function translateMissingWithLlm(llm, missingSegments, { system, ta
         if (!seg) continue
         const { collected, lastErr } = await translateOneGroup([seg])
         for (const [k, txt] of collected) if (!collectedAll.has(k)) collectedAll.set(k, txt)
-        if (lastErr) {
-          const cls = classifyProviderError(lastErr)
-          if (cls.kind === ERROR_KINDS.CONFIGURATION || cls.kind === ERROR_KINDS.PERMANENT || cls.retryable === false) {
-            providerDown = true
-            break
-          }
+        if (lastErr && isProviderWideFailure(lastErr)) {
+          providerDown = true
+          break
         }
       }
     }
@@ -889,7 +899,7 @@ export async function translateMissingWithLlm(llm, missingSegments, { system, ta
         }, { job, projectId, userId })
       } catch (e) {
         fixed = null
-        try { if (classifyProviderError(e).retryable === false) providerDown = true } catch (_) {}
+        if (isProviderWideFailure(e)) providerDown = true
       }
       if (fixed && !/[{}[\]]/.test(fixed) && !hasHardTranslationError(seg.text, fixed, targetLanguage).hard) {
         out.set(seg.index_num, fixed)
@@ -1129,12 +1139,207 @@ const NEG_EN = [
 ]
 const NEG_VI = ['không', 'chưa', 'chẳng', 'đừng', 'không hề', 'chưa từng']
 
+// ── So khớp số theo VALUE, không theo chuỗi thô ──────────────────────
+// Bản dịch đúng có thể viết cùng một giá trị theo nhiều cách: 1,000 /
+// 1.000 / 1000, 1,5 / 1.5, ngày đổi thứ tự (2024-01-15 -> 15/01/2024),
+// hoặc số viết thành chữ (556 -> "năm trăm năm mươi sáu", twenty-five -> 25).
+// Chỉ so giá trị; sai giá trị vẫn là lỗi HARD.
+const NUMBER_TOKEN_RE = /-?\d+(?:[.,]\d+)*/g
+const DATE_LIKE_RE = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b|\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})\b/
+
+function canonicalNumber(raw) {
+  let t = String(raw ?? '').trim()
+  const neg = t.startsWith('-')
+  if (neg) t = t.slice(1)
+  if (/^\d{1,3}(?:[.,]\d{3})+$/.test(t)) {
+    // 1,000 / 1.000 / 1,000,000 — nhóm 3 chữ số là phân tách nghìn
+    t = t.replace(/[.,]/g, '')
+  } else if (/^\d{1,3}(?:[.,]\d{3})+[.,]\d+$/.test(t)) {
+    // 1.000,5 / 1,000.5 — tách phần nghìn và phần thập phân
+    const m = t.match(/^(.*)[.,](\d+)$/)
+    t = `${m[1].replace(/[.,]/g, '')}.${m[2]}`
+  } else if (/^\d+,\d+$/.test(t)) {
+    // 1,5 -> 1.5 (dấu phẩy thập phân)
+    t = t.replace(',', '.')
+  }
+  if (/^\d+\.\d+$/.test(t)) t = t.replace(/0+$/, '').replace(/\.$/, '')
+  return (neg ? '-' : '') + t
+}
+
+function extractNumberTokens(s) {
+  return (String(s || '').match(NUMBER_TOKEN_RE) || []).map(canonicalNumber)
+}
+
 function extractNumbers(s) {
-  return (String(s || '').match(/-?\d+(?:[.,]\d+)?/g) || []).map((n) => n.replace(',', '.'))
+  return extractNumberTokens(s)
+}
+
+const EN_SMALL = {
+  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7,
+  eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13,
+  fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
+  twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
+}
+const EN_SCALES = { hundred: 100, thousand: 1e3, million: 1e6, billion: 1e9, trillion: 1e12 }
+const VI_DIGITS = {
+  'không': 0, 'một': 1, 'mốt': 1, 'hai': 2, 'ba': 3, 'bốn': 4, 'tư': 4,
+  'năm': 5, 'lăm': 5, 'sáu': 6, 'bảy': 7, 'tám': 8, 'chín': 9,
+}
+const VI_SCALES = { 'nghìn': 1e3, 'ngàn': 1e3, 'triệu': 1e6, 'tỷ': 1e9, 'tỉ': 1e9 }
+
+function normalizeNumberWords(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/-/g, ' ')
+    .replace(/[.,!?;:"'“”‘’()]+$/g, '')
+    .split(/\s+/)
+    .filter(Boolean)
+}
+
+function parseEnNumber(words) {
+  let total = 0
+  let current = 0
+  for (const w of words) {
+    if (w === 'and') continue
+    if (Object.hasOwn(EN_SMALL, w)) { current += EN_SMALL[w]; continue }
+    if (w === 'hundred') { current = (current || 1) * 100; continue }
+    if (Object.hasOwn(EN_SCALES, w) && w !== 'hundred') {
+      total += (current || 1) * EN_SCALES[w]
+      current = 0
+      continue
+    }
+    return null
+  }
+  return total + current
+}
+
+function parseViGroup(words) {
+  let h = 0
+  let t = 0
+  let u = 0
+  let seen = false
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]
+    if (w === 'linh' || w === 'lẻ' || w === 'và' || w === 'and') continue
+    if (w === 'mười' || w === 'mươi') {
+      if (w === 'mười') t += 1
+      else t = Math.max(t, 1)
+      seen = true
+      continue
+    }
+    if (Object.hasOwn(VI_DIGITS, w)) {
+      const v = VI_DIGITS[w]
+      const next = words[i + 1]
+      if (next === 'trăm') { h = v; seen = true; i++; continue }
+      if (next === 'mươi' || next === 'mười') { t = v; seen = true; i++; continue }
+      u += v
+      seen = true
+      continue
+    }
+    if (w === 'trăm') { h = Math.max(h, 1); seen = true; continue }
+    return null
+  }
+  return seen ? h * 100 + t * 10 + u : null
+}
+
+function parseViNumber(words) {
+  let total = 0
+  let group = []
+  const flush = (scale) => {
+    const v = parseViGroup(group)
+    total += (v == null ? 1 : v) * scale
+    group = []
+  }
+  for (const w of words) {
+    if (Object.hasOwn(VI_SCALES, w)) { flush(VI_SCALES[w]); continue }
+    group.push(w)
+  }
+  if (group.length) {
+    const v = parseViGroup(group)
+    if (v == null) return null
+    total += v
+  } else if (!total) {
+    return null
+  }
+  return total
+}
+
+// Toàn bộ chuỗi phải là cụm số bằng chữ thì mới parse (tránh nhầm "một người"
+// trong câu dài thành số 1). Trả về null nếu có bất kỳ token lạ.
+function parseSpelledNumber(text) {
+  const words = normalizeNumberWords(text)
+  if (!words.length) return null
+  const vi = parseViNumber(words)
+  if (vi != null) return vi
+  const en = parseEnNumber(words)
+  if (en != null) return en
+  return null
+}
+
+function sameOrderedNumbers(a, b) {
+  return a.length === b.length && a.every((n, i) => n === b[i])
+}
+
+function sameMultisetNumbers(a, b) {
+  if (a.length !== b.length) return false
+  const x = [...a].sort()
+  const y = [...b].sort()
+  return x.every((n, i) => n === y[i])
+}
+
+function compareNumbers(src, tgt) {
+  const s = String(src || '')
+  const t = String(tgt || '')
+  // Ngày tháng đổi thứ tự ngày/tháng/năm — so thành phần, không so thứ tự.
+  const sd = s.match(DATE_LIKE_RE)
+  const td = t.match(DATE_LIKE_RE)
+  if (sd && td) {
+    const sv = (sd[1] ? [sd[1], sd[2], sd[3]] : [sd[4], sd[5], sd[6]]).map((n) => String(Number(n)))
+    const tv = (td[1] ? [td[1], td[2], td[3]] : [td[4], td[5], td[6]]).map((n) => String(Number(n)))
+    if (sameMultisetNumbers(sv, tv)) {
+      const sRest = s.replace(sd[0], ' ')
+      const tRest = t.replace(td[0], ' ')
+      if (sameOrderedNumbers(extractNumberTokens(sRest), extractNumberTokens(tRest))) {
+        return { equivalent: true, spelled: false }
+      }
+    }
+  }
+  const sn = extractNumberTokens(s)
+  const tn = extractNumberTokens(t)
+  if (sameOrderedNumbers(sn, tn)) return { equivalent: true, spelled: false }
+  // Một phía là số viết thành chữ trọn cụm, phía kia là đúng một con số digit.
+  const srcSpelled = parseSpelledNumber(s)
+  if (srcSpelled != null && tn.length === 1 && canonicalNumber(tn[0]) === String(srcSpelled)) {
+    return { equivalent: true, spelled: true }
+  }
+  const tgtSpelled = parseSpelledNumber(t)
+  if (tgtSpelled != null && sn.length === 1 && canonicalNumber(sn[0]) === String(tgtSpelled)) {
+    return { equivalent: true, spelled: true }
+  }
+  return { equivalent: false, spelled: false }
+}
+
+// Câu gốc không có gì để dịch: thuần số/mã ngắn hoặc chỉ ký hiệu/dấu câu.
+// Chép nguyên văn các câu này là bản dịch ĐÚNG — không phải "untranslated copy".
+// Câu chữ tự nhiên / CJK / tên riêng thuần chữ vẫn bị chặn như cũ.
+export function isInvariantCopySource(src) {
+  const s = String(src || '').trim()
+  if (!s) return false
+  if (!/[\p{L}\p{N}]/u.test(s)) return true
+  if (s.length > 24 || /\s/.test(s)) return false
+  if (!/\d/.test(s)) return false
+  if (countCjk(s) > 0) return false
+  return /^[0-9A-Za-z.,:;%/+#&()\-_'"!?]+$/.test(s)
 }
 
 function extractEntities(s) {
-  return (String(s || '').match(/\b[A-ZÀ-Ỹ][a-zà-ỹ]+(?:\s+[A-ZÀ-Ỹ][a-zà-ỹ]+)*/g) || []).map((x) => x.toLowerCase())
+  // \p{Lu} (không dùng range À-Ỹ — range này bao cả chữ thường có dấu, biến
+  // "lít" thành entity giả). Chỉ nhận chữ Latin/digit để tên Latin đứng cạnh
+  // CJK không nuốt luôn CJK phía sau ("Starbucks喝咖啡" -> "Starbucks").
+  return (String(s || '').match(/\p{Lu}[\p{Script=Latin}\p{M}\p{N}'’-]*(?:\s+\p{Lu}[\p{Script=Latin}\p{M}\p{N}'’-]*)*/gu) || [])
+    // "I", "A3", "H2O": một chữ cái đơn lẻ không đủ để coi là tên riêng.
+    .filter((x) => (x.match(/\p{L}/gu) || []).length >= 2)
+    .map((x) => x.toLowerCase())
 }
 
 function hasNegation(s, lang) {
@@ -1221,9 +1426,10 @@ export function validateTranslation(src, tgt, targetLang = 'vi') {
   if (!s) errors.push('empty source')
   if (!t) errors.push('empty translation')
   if (errors.length) return { ok: false, errors }
-  if (s.toLowerCase() === t.toLowerCase()) errors.push('untranslated copy')
-  const sn = extractNumbers(s), tn = extractNumbers(t)
-  if (sn.length !== tn.length || sn.some((n, i) => n !== tn[i])) {
+  if (s.toLowerCase() === t.toLowerCase() && !isInvariantCopySource(s)) errors.push('untranslated copy')
+  const numCmp = compareNumbers(s, t)
+  if (!numCmp.equivalent) {
+    const sn = extractNumbers(s), tn = extractNumbers(t)
     const isCjk = countCjk(s) > 0
     const hasCjkNumberWord = /[一二三四五六七八九十百千万亿兩两]/.test(s)
     if (isCjk && hasCjkNumberWord) {
@@ -1276,11 +1482,20 @@ export function validateTranslation(src, tgt, targetLang = 'vi') {
   const maxHardRatio = isCjk ? 12 : 8
   // Ba tầng length:
   // - ratio < 0.3 (rụng nội dung) → HARD.
-  // - ratio > maxHardRatio (bịa/nở cực đoan, vd CJK 5 chữ → VI >60 chữ) → HARD.
+  // - ratio > maxHardRatio VÀ vượt quá độ chùng tuyệt đối → HARD. Tỉ lệ một
+  //   mình không đủ với câu vài ký tự: "好補深了" (4 ký tự) dịch đúng nghĩa ra
+  //   51 ký tự là ratio 12.75 nhưng chỉ dư 47 ký tự; độ chùng tuyệt đối 56 ký
+  //   tự (CJK) cho phép câu tự nhiên, trong khi bịa/nở cực đoan (dư >100 ký tự)
+  //   vẫn HARD. Latin giữ 20 ký tự vì "Hi" → 72 ký tự padding vẫn phải HARD.
   // - giữa maxRatio..maxHardRatio (nở vừa, câu ngắn/style) → soft warning, pipeline/PATCH
   //   cho qua như 'entity changed'. Number/language/empty vẫn bắt HARD.
-  if (ratio < 0.3 || ratio > maxHardRatio) errors.push('length implausible (hallucination?)')
-  else if (ratio > maxRatio) errors.push('length expansion (style?)')
+  // Số viết thành chữ <-> digit (twenty-five -> 25) làm ratio vô nghĩa → bỏ check.
+  const HARD_LENGTH_SLACK = isCjk ? 56 : 20
+  if (!numCmp.spelled && (ratio < 0.3 || (ratio > maxHardRatio && (t.length - s.length) > HARD_LENGTH_SLACK))) {
+    errors.push('length implausible (hallucination?)')
+  } else if (!numCmp.spelled && ratio > maxRatio) {
+    errors.push('length expansion (style?)')
+  }
   return { ok: errors.length === 0, errors }
 }
 
@@ -1300,6 +1515,14 @@ export function classifyTranslationErrors(errors) {
   }
   return { hard, warnings }
 }
+// GT base chỉ được chấp nhận khi repair bất khả thi và TOÀN BỘ lỗi HARD đều
+// là number mismatch. Dùng classifier (không dùng prefix trên mọi error) để
+// soft warning như [cjk-numeral]/entity changed không che mất lỗi HARD khác.
+function onlyHardNumberMismatch(gate) {
+  const { hard } = classifyTranslationErrors(gate?.errors || [])
+  return hard.length > 0 && hard.every((e) => String(e).startsWith('number mismatch'))
+}
+
 export function hasHardTranslationError(src, tgt, targetLang = 'vi') {
   const t = String(tgt || '')
   if (/[{}[\]]/.test(t)) return { hard: true, errors: ['translation artifact'], warnings: [] }
@@ -1309,34 +1532,71 @@ export function hasHardTranslationError(src, tgt, targetLang = 'vi') {
   return { hard: hard.length > 0, errors: v.errors, warnings }
 }
 
+// Hint sửa lỗi cụ thể theo gate errors thay vì một câu generic duy nhất.
+// Incident 2026-12-15: seg #112 (bản dịch còn nguyên tiếng Anh) và các câu
+// lệch số/độ dài chỉ được repair generic một lần → model lặp lại đúng lỗi cũ.
+function buildRepairHints(errors, targetLanguage) {
+  const list = (errors || []).map(String)
+  const has = (prefix) => list.some((e) => e.startsWith(prefix))
+  const hints = []
+  if (has('wrong target language')) {
+    hints.push(`Toàn bộ câu phải bằng ${languageName(targetLanguage)}; không giữ nguyên cụm tiếng nước ngoài (tên riêng được giữ nguyên).`)
+  }
+  if (has('untranslated copy')) {
+    hints.push(`Không chép nguyên văn câu gốc — phải dịch sang ${languageName(targetLanguage)}.`)
+  }
+  if (has('length implausible')) {
+    hints.push('Bản dịch quá dài so với câu gốc: không thêm thông tin, không giải thích, chỉ dịch đúng nội dung câu gốc.')
+  }
+  if (has('number mismatch')) {
+    hints.push('Giữ đúng mọi con số trong câu gốc; nếu gốc viết số bằng chữ thì giá trị phải khớp (vd 2 = hai).')
+  }
+  if (has('entity changed')) hints.push('Giữ nguyên tên riêng/địa danh.')
+  if (has('negation changed')) hints.push('Giữ đúng phủ định/khẳng định của câu gốc.')
+  if (has('question intent changed')) hints.push('Giữ đúng dạng câu hỏi của câu gốc.')
+  return hints
+}
+
 export async function repairTranslationWithLlm(llm, { source, badTranslation, prev, next, targetLanguage, system }, { job, projectId, userId }) {
-  const prompt =
-    `Dịch lại câu sau sang ${languageName(targetLanguage)}, GIỮ ĐÚNG nghĩa, tên riêng, con số, phủ định, nghi vấn. Không bịa thêm.\n` +
-    (prev ? `Câu trước: "${prev}"\n` : '') +
-    `Câu cần dịch: "${source}"\n` +
-    (next ? `Câu sau: "${next}"\n` : '') +
-    (badTranslation ? `Bản dịch sai cần sửa: "${badTranslation}"\n` : '') +
-    `Chỉ trả về bản dịch, không giải thích.`
-  try {
-    const res = await callProvider({
-      provider: llm.id, type: 'llm', model: llm.provider.model || llm.id,
-      input: { system: system || 'translate', prompt, temperature: 0.2, maxOutputTokens: 300 },
-      fn: () => llm.provider.complete({ system: system || 'translate', prompt, temperature: 0.2, maxOutputTokens: 300, timeoutMs: LLM_BATCH_TIMEOUT_MS, maxRetries: 2 }),
-      userId, apiKeyId: llm.apiKeyId, projectId, jobId: job?.id,
-    })
-    const out = String(res?.text || '').replace(/^["'\s]+|["'\s]+$/g, '').trim()
-    // Từ chối JSON artifact lọt qua gate yếu (validateTranslation không check
-    // ngoặc — hasHardTranslationError mới check; repair phải check ở đây để
-    // không bao giờ ghi '{"segments":...}' vào DB như bản dịch thật).
-    if (!out || /[{}[\]]/.test(out)) return null
-    // Chấp nhận repair khi không lỗi HARD (khớp resolveFinalTranslation) —
-    // trước đây đòi .ok tuyệt đối nên bản repair chỉ dính soft warning
-    // (entity changed/length) bị loại oan dù pipeline vẫn accept via base.
-    if (!hasHardTranslationError(source, out, targetLanguage).hard) return out
-  } catch (err) {
-    const cls = classifyProviderError(err)
-    if (cls.kind === ERROR_KINDS.TRANSIENT || cls.kind === ERROR_KINDS.PERMANENT || cls.kind === ERROR_KINDS.CONFIGURATION) {
-      throw err
+  // ≤2 lượt/segment: lượt 2 nhận hint từ đúng lỗi gate còn lại của lượt 1.
+  let current = badTranslation || null
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const errors = current ? (validateTranslation(source, current, targetLanguage).errors || []) : []
+    const hints = buildRepairHints(errors, targetLanguage)
+    const prompt =
+      `Dịch lại câu sau sang ${languageName(targetLanguage)}, GIỮ ĐÚNG nghĩa, tên riêng, con số, phủ định, nghi vấn. Không bịa thêm.\n` +
+      (prev ? `Câu trước: "${prev}"\n` : '') +
+      `Câu cần dịch: "${source}"\n` +
+      (next ? `Câu sau: "${next}"\n` : '') +
+      (current ? `Bản dịch sai cần sửa: "${current}"\n` : '') +
+      (hints.length ? `LỖI CẦN TRÁNH: ${hints.join(' ')}\n` : '') +
+      // Lượt 2 phải khác lượt 1 (kể cả khi model lặp lại y bản sai) để không
+      // trúng provider cache và buộc model thay đổi thay vì sao chép.
+      (attempt === 2 ? 'ĐÂY LÀ LƯỢT SỬA CUỐI: bản trước vẫn sai gate — phải thay đổi, không lặp lại nguyên văn bản sai.\n' : '') +
+      `Chỉ trả về bản dịch, không giải thích.`
+    try {
+      const res = await callProvider({
+        provider: llm.id, type: 'llm', model: llm.provider.model || llm.id,
+        input: { system: system || 'translate', prompt, temperature: 0.2, maxOutputTokens: 300 },
+        fn: () => llm.provider.complete({ system: system || 'translate', prompt, temperature: 0.2, maxOutputTokens: 300, timeoutMs: LLM_BATCH_TIMEOUT_MS, maxRetries: 2 }),
+        userId, apiKeyId: llm.apiKeyId, projectId, jobId: job?.id,
+      })
+      const out = String(res?.text || '').replace(/^["'\s]+|["'\s]+$/g, '').trim()
+      // Từ chối JSON artifact lọt qua gate yếu (validateTranslation không check
+      // ngoặc — hasHardTranslationError mới check; repair phải check ở đây để
+      // không bao giờ ghi '{"segments":...}' vào DB như bản dịch thật).
+      if (!out || /[{}[\]]/.test(out)) return null
+      // Chấp nhận repair khi không lỗi HARD (khớp resolveFinalTranslation) —
+      // trước đây đòi .ok tuyệt đối nên bản repair chỉ dính soft warning
+      // (entity changed/length) bị loại oan dù pipeline vẫn accept via base.
+      if (!hasHardTranslationError(source, out, targetLanguage).hard) return out
+      current = out
+    } catch (err) {
+      const cls = classifyProviderError(err)
+      if (cls.kind === ERROR_KINDS.TRANSIENT || cls.kind === ERROR_KINDS.PERMANENT || cls.kind === ERROR_KINDS.CONFIGURATION) {
+        throw err
+      }
+      return null
     }
   }
   return null

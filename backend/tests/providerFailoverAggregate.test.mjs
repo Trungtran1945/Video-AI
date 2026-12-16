@@ -142,5 +142,80 @@ const cand = (id, apiKeyId) => ({ id, apiKeyId: apiKeyId ?? `${id}-key1`, provid
   assert(aggregateRetryAfterMs([{ code: 'PROVIDER_TIMEOUT', retryable: true }]) === null, 'không hint → null (caller dùng backoff mặc định)')
 }
 
+// P1: opt-in same-candidate retry — chỉ candidate cuối, chỉ lỗi transient.
+// Vụ STT thật: Groq 429 với đúng 1 candidate hiệu lực → retry cùng candidate
+// (tôn trọng Retry-After ở tầng runner nếu hint quá dài) thay vì fail ngay.
+{
+  clearProviderHealthForTests()
+  await runWithProviderScope('test:fo-same-retry-ok', async () => {
+    let calls = 0
+    try {
+      const out = await withProviderFailover(
+        { capability: 'STT', candidates: [cand('A')], maxAttempts: 1, transientSameCandidateRetries: 2, transientRetryWaitMs: () => 0 },
+        async () => { calls++; if (calls < 3) throw mkErr(ERROR_CODES.PROVIDER_RATE_LIMITED, 'rate limited'); return 'ok' }
+      )
+      assert(out.result === 'ok' && calls === 3, `single candidate: retry transient rồi thành công (calls=${calls})`)
+    } catch (e) {
+      assert(false, `single candidate transient retry should succeed (calls=${calls}, err=${e.code || e.message})`)
+    }
+  })
+}
+
+{
+  clearProviderHealthForTests()
+  await runWithProviderScope('test:fo-same-retry-exhausted', async () => {
+    let calls = 0
+    try {
+      await withProviderFailover(
+        { capability: 'STT', candidates: [cand('A')], maxAttempts: 1, transientSameCandidateRetries: 2, transientRetryWaitMs: () => 0 },
+        async () => { calls++; throw mkErr(ERROR_CODES.PROVIDER_TIMEOUT, 'timeout') }
+      )
+      assert(false, 'always-transient single candidate should throw')
+    } catch (e) {
+      assert(calls === 3, `single candidate dùng hết 1+2 lượt thử (calls=${calls})`)
+      assert(e.aggregate === 'ALL_TRANSIENT' && e.retryable === true, 'aggregate giữ ALL_TRANSIENT/retryable sau retry')
+      assert(e.details?.attempted?.length === 1, 'attempted ghi 1 record/candidate (không nhân theo lượt retry trong)')
+    }
+  })
+}
+
+{
+  clearProviderHealthForTests()
+  await runWithProviderScope('test:fo-same-retry-last-only', async () => {
+    const calls = { A: 0, B: 0 }
+    try {
+      const out = await withProviderFailover(
+        { capability: 'STT', candidates: [cand('A'), cand('B')], maxAttempts: 2, transientSameCandidateRetries: 2, transientRetryWaitMs: () => 0 },
+        async (c) => {
+          calls[c.id]++
+          if (c.id === 'A') throw mkErr(ERROR_CODES.PROVIDER_UNAVAILABLE, 'unavailable')
+          if (calls.B < 3) throw mkErr(ERROR_CODES.PROVIDER_RATE_LIMITED, 'rate limited')
+          return 'ok-B'
+        }
+      )
+      assert(out.result === 'ok-B' && calls.A === 1 && calls.B === 3, `chỉ candidate cuối retry cùng mình, candidate trước failover ngay (A=${calls.A},B=${calls.B})`)
+    } catch (e) {
+      assert(false, `last-candidate retry should succeed (A=${calls.A},B=${calls.B}, err=${e.code || e.message})`)
+    }
+  })
+}
+
+{
+  clearProviderHealthForTests()
+  await runWithProviderScope('test:fo-same-retry-quota-never', async () => {
+    let calls = 0
+    try {
+      await withProviderFailover(
+        { capability: 'STT', candidates: [cand('A')], maxAttempts: 1, transientSameCandidateRetries: 2, transientRetryWaitMs: () => 0 },
+        async () => { calls++; throw mkErr(ERROR_CODES.PROVIDER_QUOTA_EXCEEDED, 'quota exhausted') }
+      )
+      assert(false, 'quota should throw')
+    } catch (e) {
+      assert(calls === 1, `quota không retry cùng key (calls=${calls})`)
+      assert(e.aggregate === 'ALL_QUOTA' && e.retryable === false, 'quota aggregate giữ nguyên sau P1')
+    }
+  })
+}
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`)
 process.exit(failures === 0 ? 0 : 1)

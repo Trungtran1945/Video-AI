@@ -38,6 +38,12 @@ export async function collectProjectKeys(project) {
   for (const k of [project.source_video_key, project.template_video_key]) {
     if (k) keys.add(String(k))
   }
+  // Watermark logo lives in params.watermark.imageKey (not a REF column);
+  // collect it explicitly so project deletion does not orphan the file.
+  try {
+    const params = typeof project.params === 'string' ? JSON.parse(project.params) : project.params
+    if (params?.watermark?.imageKey) keys.add(String(params.watermark.imageKey))
+  } catch (_) {}
   return keys
 }
 

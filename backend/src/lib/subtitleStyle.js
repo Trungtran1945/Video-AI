@@ -69,6 +69,12 @@ export function hexToAssColor(value) {
 
 // Font size is authored against a 720p baseline; scale it with frame height
 // so the box ratios and the glyphs stay proportional at any resolution.
+//
+// The box the user draws in the dialog (x/y/w/h) is a layout region, not a
+// painted slab: it defines the wrap margins and the centre anchor. The
+// background colour must only surround the glyphs, exactly like the dialog
+// preview — BorderStyle=3 draws that opaque, text-hugging box (libass reads
+// its fill from OutlineColour; BackColour is only used for shadows).
 export function subtitleStyleToAss(style, { width, height }) {
   const s = normalizeSubtitleStyle(style)
   const W = Math.max(1, Math.round(Number(width) || 1280))
@@ -78,16 +84,16 @@ export function subtitleStyleToAss(style, { width, height }) {
   const marginR = Math.round((1 - s.box.x - s.box.w) * W)
   const cx = Math.round((s.box.x + s.box.w / 2) * W)
   const cy = Math.round((s.box.y + s.box.h / 2) * H)
-  // BorderStyle=3 (opaque box): libass takes the box fill colour from
-  // OutlineColour, and draws it with the Outline thickness. BackColour is only
-  // a shadow and is invisible while Shadow=0 — writing the background there
-  // makes the box disappear entirely.
+  const textColour = hexToAssColor(s.fontColor)
   const boxColour = hexToAssColor(s.backgroundColor)
+  // Padding around the glyphs. Proportional to the font so the box looks the
+  // same at 720p and 1080p (the preview uses ~0.25em of padding).
+  const padding = Math.max(1, Math.round(fontSize * 0.22))
   const styleLine = [
     'Style: Dub', s.fontFamily, fontSize,
-    hexToAssColor(s.fontColor), '&H000000FF', boxColour, boxColour,
+    textColour, '&H000000FF', boxColour, boxColour,
     s.bold ? -1 : 0, s.italic ? -1 : 0, 0, 0, 100, 100, 0, 0,
-    3, 2, 0, 5, marginL, marginR, 0, 1,
+    3, padding, 0, 5, marginL, marginR, 0, 1,
   ].join(',')
-  return { fontSize, marginL, marginR, cx, cy, styleLine }
+  return { fontSize, marginL, marginR, cx, cy, padding, styleLine, textColour, boxColour }
 }

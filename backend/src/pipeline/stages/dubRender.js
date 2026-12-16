@@ -12,17 +12,19 @@ import {
   probe,
 } from '../../media/mediaService.js'
 import { ffmpeg } from '../../media/ffmpeg.js'
+import { maybeApplyWatermark } from '../../media/watermark.js'
 import {
   projectDir, ensureDir, stageSourceMedia, toStorageKey, round3, parseParams,
 } from '../context.js'
 import { assertTranslateComplete } from './dubTranslate.js'
-import { normalizeSubtitleStyle, subtitleStyleToAss } from '../../lib/subtitleStyle.js'
+import { subtitleStyleToAss } from '../../lib/subtitleStyle.js'
+import { renderTimeoutMs, STALL_TIMEOUT_MS } from '../../lib/renderBudget.js'
+import { resolveProjectSubtitleStyle } from '../../services/subtitleStyleService.js'
 
 // dub.render (docs/05 §B.7, transflow doc 15 §5): mask/blur hardsub gốc → burn-in ASS → audio mix → mux NVENC.
 // BLOCK_RENDER: segment thiếu TTS audio khi dubbing bật → throw, không dùng giọng gốc,
 // không mượn file segment khác.
-const BURN_TIMEOUT = 20 * 60 * 1000
-const DUB_TRACK_TIMEOUT = 15 * 60 * 1000
+const DUB_TRACK_TIMEOUT_MIN_MS = 15 * 60 * 1000
 
 export async function dubRender(ctx) {
   const { project, setProgress, signal, runToken } = ctx
@@ -92,13 +94,22 @@ export async function dubRender(ctx) {
   )
   if (segments.length) {
     await assertRunOwner(project.id, runToken)
-    const assPath = buildAss(dir, segments, normalizeSubtitleStyle(params.subtitleStyle), {
+    const style = await resolveProjectSubtitleStyle(project.id, params)
+    const assPath = buildAss(dir, segments, style, {
       width: info.width || 1280,
       height: info.height || 720,
       title: project.title,
     })
     const burnedFile = path.join(dir, 'burned.mp4')
-    await burnSubtitlesStyled(workingFile, assPath, burnedFile, { timeout: BURN_TIMEOUT })
+    await burnSubtitlesStyled(workingFile, assPath, burnedFile, {
+      timeout: renderTimeoutMs(totalSec),
+      stallTimeout: STALL_TIMEOUT_MS,
+      signal,
+      onProgress: (sec) => {
+        if (!(totalSec > 0)) return
+        setProgress(30 + Math.min(29, Math.floor((Number(sec) / totalSec) * 29)))
+      },
+    })
     if (workingFile !== src) {
       try { fs.unlinkSync(workingFile) } catch (_) {}
     }
@@ -192,10 +203,11 @@ export async function dubRender(ctx) {
       out: dubTrackWav,
       backgroundVolume: 0.25,
       audioMode,
-      timeout: DUB_TRACK_TIMEOUT,
+      timeout: Math.max(DUB_TRACK_TIMEOUT_MIN_MS, Math.round(totalSec * 500)),
+      signal,
     })
     setProgress(75)
-    await muxStream(workingFile, dubTrackWav, finalFile, { format: ext === '.mkv' ? 'mkv' : 'mp4' })
+    await muxStream(workingFile, dubTrackWav, finalFile, { format: ext === '.mkv' ? 'mkv' : 'mp4', signal })
     try { fs.unlinkSync(dubTrackWav) } catch (_) {}
   } else {
     // Dubbing tắt: giữ nguyên audio gốc (docs/07 §2.15)
@@ -205,12 +217,20 @@ export async function dubRender(ctx) {
       '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest',
       ...(ext === '.mp4' ? ['-movflags', '+faststart'] : []),
       finalFile,
-    ])
+    ], { signal })
   }
   if (workingFile !== src) {
     try { fs.unlinkSync(workingFile) } catch (_) {}
   }
   setProgress(85)
+
+  // ── 3b. Watermark (khi bật trong params.watermark) ──
+  await assertRunOwner(project.id, runToken)
+  const watermarkedFile = path.join(dir, `final_watermarked${ext}`)
+  if (await maybeApplyWatermark({ project, params, input: finalFile, output: watermarkedFile, signal })) {
+    fs.renameSync(watermarkedFile, finalFile)
+  }
+  setProgress(88)
 
   // ── 4. Thumbnail + outputs row ─────────────────────────────────────────
   await assertRunOwner(project.id, runToken)
@@ -263,8 +283,9 @@ export async function dubRender(ctx) {
   }
 }
 
-// Sinh file ASS từ style phụ đề người dùng: hộp nền đặc (BorderStyle 3),
-// vị trí/kích thước ánh xạ sang \pos + MarginL/R, không còn phụ thuộc mask.
+// Sinh file ASS từ style phụ đề người dùng: box (x/y/w/h) quyết định vị trí
+// và bề rộng xuống dòng; nền màu chỉ phủ quanh chữ (BorderStyle=3), đúng như
+// preview trong dialog. Không còn phụ thuộc mask.
 export function buildAss(dir, segments, style, { width, height, title }) {
   const { styleLine, marginL, marginR, cx, cy } = subtitleStyleToAss(style, { width, height })
   const header = [
@@ -284,7 +305,9 @@ export function buildAss(dir, segments, style, { width, height, title }) {
   ].join('\n')
   const lines = (segments || []).map((seg) => {
     const text = escapeAssText(seg.translation)
-    return `Dialogue: 0,${assTime(Number(seg.start_sec))},${assTime(Number(seg.end_sec))},Dub,,${marginL},${marginR},0,,{\\pos(${cx},${cy})\\an5}${text}`
+    const start = assTime(Number(seg.start_sec))
+    const end = assTime(Number(seg.end_sec))
+    return `Dialogue: 0,${start},${end},Dub,,${marginL},${marginR},0,,{\\pos(${cx},${cy})\\an5}${text}`
   })
   const filePath = path.join(dir, 'subtitles.ass')
   fs.writeFileSync(filePath, header + '\n' + lines.join('\n') + '\n', 'utf8')

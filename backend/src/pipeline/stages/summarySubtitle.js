@@ -2,8 +2,10 @@ import fs from 'node:fs'
 import path from 'path'
 import { v4 as uuidv4 } from 'uuid'
 import { query } from '../../db/query.js'
-import { projectDir, ensureDir, toStorageKey, round2, insertMany } from '../context.js'
+import { projectDir, ensureDir, toStorageKey, round2, insertMany, dimsForAspect, parseParams } from '../context.js'
 import { sanitizeSubtitleText } from '../../lib/xssSanitizer.js'
+import { buildCuesAss } from '../../lib/subtitleAss.js'
+import { resolveProjectSubtitleStyle } from '../../services/subtitleStyleService.js'
 
 const MIN_CUE_SEC = 1.0
 
@@ -90,7 +92,13 @@ export async function summarySubtitle(ctx) {
 
   const dir = ensureDir(projectDir(project.id))
   const srtPath = path.join(dir, 'subtitles.srt')
+  const assPath = path.join(dir, 'subtitles.ass')
   fs.writeFileSync(srtPath, '\uFEFF' + toSrt(cues), 'utf8')
+  // ASS carries the user's style (font colour + text-hugging background box)
+  // so the burn-in matches "Cài đặt chung" instead of libass defaults.
+  const { width, height } = dimsForAspect(project.aspect_ratio)
+  const style = await resolveProjectSubtitleStyle(project.id, parseParams(project.params))
+  fs.writeFileSync(assPath, buildCuesAss(cues, { width, height, style, title: project.title }), 'utf8')
 
   await insertMany('subtitles', [
     {
@@ -101,9 +109,17 @@ export async function summarySubtitle(ctx) {
       storage_key: toStorageKey(srtPath),
       cues: JSON.stringify(cues),
     },
+    {
+      id: uuidv4(),
+      project_id: project.id,
+      format: 'ass',
+      language: project.language || 'vi',
+      storage_key: toStorageKey(assPath),
+      cues: JSON.stringify(cues),
+    },
   ])
 
-  return { subtitleKey: toStorageKey(srtPath), cueCount: cues.length }
+  return { subtitleKey: toStorageKey(srtPath), subtitleAssKey: toStorageKey(assPath), cueCount: cues.length }
 }
 
 export default summarySubtitle

@@ -1,7 +1,7 @@
 import path from 'path'
 import fs from 'node:fs'
 import { v4 as uuidv4 } from 'uuid'
-import { ffmpeg, probe } from './ffmpeg.js'
+import { ffmpeg, probe, probeEncoder } from './ffmpeg.js'
 
 export { probe }
 
@@ -365,14 +365,26 @@ export async function normalizeLoudness(inFile, out, targetLufs = -16) {
 }
 
 // Burn-in phụ đề ASS có \pos định vị theo bbox cũ (docs/07 §2.14).
-export async function burnSubtitlesStyled(inFile, assPath, out, { timeout = 0, signal } = {}) {
+export async function burnSubtitlesStyled(inFile, assPath, out, { timeout = 0, signal, stallTimeout = 0, onProgress } = {}) {
   ensureDir(out)
   const cwd = path.dirname(assPath)
   const base = path.basename(assPath)
-  await ffmpeg(
-    ['-y', '-i', inFile, '-vf', `ass=${base}`, ...(await encodeArgs()), '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out],
-    { cwd, timeout, signal }
-  )
+  const build = (encoder) => [
+    '-y', '-i', inFile, '-vf', `ass=${base}`,
+    ...encoderArgs(encoder), '-movflags', '+faststart', out,
+  ]
+  const opts = { cwd, timeout, signal, stallTimeout, onProgress }
+  const encoder = await selectVideoEncoder()
+  try {
+    await ffmpeg(build(encoder), opts)
+  } catch (err) {
+    const msg = String(err?.message || '')
+    // Never retry a cancel/timeout/stall — the caller must see the real cause.
+    const retryable = encoder === 'h264_nvenc' && msg !== 'Cancelled' && !/timeout|tiến triển/i.test(msg)
+    if (!retryable) throw err
+    console.warn('[Media] NVENC burn thất bại, fallback libx264:', msg.slice(0, 200))
+    await ffmpeg(build('libx264'), opts)
+  }
   return out
 }
 
@@ -483,7 +495,7 @@ export const DUB_MAX_LAG_SEC = 1.2
 // Hỗ trợ dynamic sidechain ducking (TransFlow mix_executor): nhạc nền tự động giảm âm lượng khi có tiếng nói
 // và hồi phục âm lượng đầy đủ khi nhân vật ngắt nghỉ / im lặng.
 // entries: [{file, offsetSec, segmentId?, startAtSec?, endAtSec?}] — timeline xác định, không overlap.
-export async function buildDubTrack({ originalMedia, entries = [], totalSec, out, backgroundVolume = 0.25, useSidechainDucking = true, audioMode = 'DUB_MIX', maxLagSec = DUB_MAX_LAG_SEC, timeout = 0 } = {}) {
+export async function buildDubTrack({ originalMedia, entries = [], totalSec, out, backgroundVolume = 0.25, useSidechainDucking = true, audioMode = 'DUB_MIX', maxLagSec = DUB_MAX_LAG_SEC, timeout = 0, signal = null } = {}) {
   ensureDir(out)
   const mode = AUDIO_MODES.includes(audioMode) ? audioMode : 'DUB_MIX'
   // Deterministic scheduler guard: physical voice timeline must not overlap.
@@ -508,11 +520,16 @@ export async function buildDubTrack({ originalMedia, entries = [], totalSec, out
     prevEnd = Math.max(prevEnd, start + dur)
   }
   const info = await probe(originalMedia)
-  const inputs = ['-i', originalMedia] // [0] background gốc
+  // Windows giới hạn command line ~32K ký tự: video dài có thể có hàng trăm
+  // segment lồng tiếng → mỗi input path + filter inline sẽ vượt giới hạn
+  // (spawn ENAMETOOLONG). Vì vậy: filter graph ghi ra file script, và các input
+  // giọng dùng đường dẫn TƯƠNG ĐỐI so với thư mục làm việc của ffmpeg.
+  const workDir = entries.length ? path.dirname(path.resolve(entries[0].file)) : path.dirname(path.resolve(out))
+  const inputs = ['-i', path.resolve(originalMedia)] // [0] background gốc
   const filters = []
   const labels = []
   entries.forEach((e, i) => {
-    inputs.push('-i', e.file)
+    inputs.push('-i', path.relative(workDir, path.resolve(e.file)))
     filters.push(`[${i + 1}:a]aresample=48000,adelay=${Math.max(0, Math.round((e.offsetSec || 0) * 1000))}:all=1[d${i}]`)
     labels.push(`[d${i}]`)
   })
@@ -570,12 +587,22 @@ export async function buildDubTrack({ originalMedia, entries = [], totalSec, out
     mapLabel = '[aout]'
   }
 
-  await ffmpeg([...inputs, '-filter_complex', filters.join(';'), '-map', mapLabel, '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', out], { timeout })
+  const absOut = path.resolve(out)
+  const filterScript = path.join(path.dirname(absOut), `dub_filters_${process.pid}_${Date.now()}.txt`)
+  fs.writeFileSync(filterScript, filters.join(';\n'), 'utf8')
+  try {
+    await ffmpeg(
+      [...inputs, '-/filter_complex', filterScript, '-map', mapLabel, '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', absOut],
+      { timeout, cwd: workDir, signal }
+    )
+  } finally {
+    try { fs.unlinkSync(filterScript) } catch (_) {}
+  }
   return out
 }
 
 // Mux video + audio thành MP4/MKV hoàn chỉnh (docs/07 §2.15).
-export async function muxStream(inVideo, inAudio, out, { format = 'mp4' } = {}) {
+export async function muxStream(inVideo, inAudio, out, { format = 'mp4', signal = null } = {}) {
   ensureDir(out)
   const args = [
     '-y', '-i', inVideo, '-i', inAudio,
@@ -585,11 +612,15 @@ export async function muxStream(inVideo, inAudio, out, { format = 'mp4' } = {}) 
   ]
   if (format === 'mp4') args.push('-movflags', '+faststart')
   args.push(out)
-  await ffmpeg(args)
+  await ffmpeg(args, { signal })
   return out
 }
 
 // ── Hardware encoder (NVENC ưu tiên, fallback libx264 — docs/07 §2.15/§4) ──
+// `ffmpeg -encoders` advertises h264_nvenc even without a usable GPU/driver, and
+// writes to stdout — the old check read stderr, so every render silently ran on
+// CPU libx264 (~0.75x realtime on a laptop). selectVideoEncoder probes the
+// encoder by actually encoding a frame. VIDEO_ENCODER=auto|nvenc|x264 overrides.
 let nvencAvailable = null // cache kết quả probe
 
 function clampNum(n, min, max) {
@@ -600,31 +631,41 @@ function baseQualityArgs() {
   return ['-pix_fmt', 'yuv420p']
 }
 
-export async function encodeArgs() {
-  if (nvencAvailable === null) {
-    try {
-      const { stderr } = await ffmpeg(['-hide_banner', '-encoders'])
-      nvencAvailable = stderr.includes('h264_nvenc')
-    } catch (_) {
-      nvencAvailable = false
-    }
-  }
-  if (nvencAvailable) {
+export function resetEncoderProbeCache() {
+  nvencAvailable = null
+}
+
+export async function selectVideoEncoder({ probe, env = process.env } = {}) {
+  const forced = String(env.VIDEO_ENCODER || '').trim().toLowerCase()
+  if (['x264', 'libx264', 'cpu'].includes(forced)) return 'libx264'
+  if (['nvenc', 'h264_nvenc', 'gpu'].includes(forced)) return 'h264_nvenc'
+  if (probe) return (await probe('h264_nvenc')) ? 'h264_nvenc' : 'libx264'
+  if (nvencAvailable === null) nvencAvailable = await probeEncoder('h264_nvenc')
+  return nvencAvailable ? 'h264_nvenc' : 'libx264'
+}
+
+export function encoderArgs(encoder) {
+  if (encoder === 'h264_nvenc') {
     return ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', '23', ...baseQualityArgs()]
   }
   return ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', ...baseQualityArgs()]
 }
 
+export async function encodeArgs() {
+  return encoderArgs(await selectVideoEncoder())
+}
+
 // Chạy encode với NVENC; nếu GPU lỗi thật sự khi encode → thử lại libx264.
 export async function encodeVideo(argsWithoutEncoderAndOutput, out) {
   ensureDir(out)
+  const encoder = await selectVideoEncoder()
   try {
-    await ffmpeg([...argsWithoutEncoderAndOutput, ...(await encodeArgs()), '-movflags', '+faststart', out])
+    await ffmpeg([...argsWithoutEncoderAndOutput, ...encoderArgs(encoder), '-movflags', '+faststart', out])
     return out
   } catch (err) {
-    if (nvencAvailable) {
+    if (encoder === 'h264_nvenc') {
       console.warn('[Media] NVENC encode thất bại, fallback libx264:', err.message.slice(0, 200))
-      await ffmpeg([...argsWithoutEncoderAndOutput, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', ...baseQualityArgs(), '-movflags', '+faststart', out])
+      await ffmpeg([...argsWithoutEncoderAndOutput, ...encoderArgs('libx264'), '-movflags', '+faststart', out])
       return out
     }
     throw err

@@ -5,7 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const { RETRY_POLICY, isValidationError, describeFailure } = await import('../src/pipeline/runner.js')
+const { RETRY_POLICY, isValidationError, describeFailure, noProviderFailurePlan } = await import('../src/pipeline/runner.js')
 const { classifyProviderError } = await import('../src/lib/providerErrors.js')
 const { firstRunnableStage } = await import('../src/pipeline/context.js')
 const { findDuplicateGroups } = await import('../src/pipeline/stages/dubMerge.js')
@@ -121,6 +121,48 @@ assert(Array.isArray(RETRY_POLICY['dub.ttsAlign']?.backoffMs), 'ttsAlign has bac
   assert(fencedReviewCalls === 3, 'all translate review diagnostics carry run ownership')
   assert(ttsSrc.includes('isProjectRunOwned') && ttsSrc.includes('runProjectOwned'), 'dub.ttsAlign fences audio rows')
   assert(summarySrc.includes('isProjectRunOwned'), 'summary render checks run ownership')
+}
+
+// 10. P0: NO_PROVIDER_AVAILABLE không còn fail-fast mù — plan theo aggregate.
+// Vụ thật 2026-12-15: Groq 429 (ALL_TRANSIENT, retryable) bị runner cũ gán nhãn
+// "hết quota" và fail ngay, bỏ qua Retry-After đã được failover tính sẵn.
+{
+  const tErr = Object.assign(new Error('NO_PROVIDER_AVAILABLE: tất cả provider cho STT đều thất bại (vd whisper: PROVIDER_RATE_LIMITED)'), {
+    code: 'NO_PROVIDER_AVAILABLE', aggregate: 'ALL_TRANSIENT', retryable: true,
+    errorCode: 'PROVIDER_RATE_LIMITED', retryAfterMs: 45000,
+    details: { attempted: [{ provider: 'whisper', code: 'PROVIDER_RATE_LIMITED', retryable: true, retryAfterMs: 45000 }] },
+  })
+  const plan = noProviderFailurePlan(tErr)
+  assert(plan.retryable === true && plan.aggregate === 'ALL_TRANSIENT', `ALL_TRANSIENT → plan retryable (got ${plan.aggregate}/${plan.retryable})`)
+  assert(plan.delayMs === 45000, `delayMs lấy từ retryAfterMs của aggregate (got ${plan.delayMs})`)
+  assert(plan.code === 'PROVIDER_RATE_LIMITED', `code gốc được giữ, không bị đổi thành QUOTA (got ${plan.code})`)
+  const d = describeFailure(tErr, 'dub.stt')
+  assert(d.category === 'TRANSIENT' && d.retryable === true && d.provider === 'asr' && d.errorCode === 'PROVIDER_RATE_LIMITED', `describeFailure transient cho NO_PROVIDER rate-limited (got ${d.category}/${d.retryable}/${d.errorCode})`)
+
+  // Thiếu field aggregate: suy ra từ attempted; không hint → cooldown theo code.
+  const derived = noProviderFailurePlan(Object.assign(new Error('NO_PROVIDER_AVAILABLE'), {
+    code: 'NO_PROVIDER_AVAILABLE', retryable: true, errorCode: 'PROVIDER_TIMEOUT',
+    details: { attempted: [{ provider: 'whisper', code: 'PROVIDER_TIMEOUT', retryable: true }] },
+  }))
+  assert(derived.aggregate === 'ALL_TRANSIENT' && derived.retryable === true, 'aggregate suy ra từ attempted khi thiếu field')
+  assert(derived.delayMs === 120000, `không hint → cooldown của TIMEOUT 120s (got ${derived.delayMs})`)
+
+  // ALL_QUOTA vẫn fail-fast, delayMs null.
+  const qErr = Object.assign(new Error('NO_PROVIDER_AVAILABLE: tất cả provider cho STT đều thất bại'), {
+    code: 'NO_PROVIDER_AVAILABLE', aggregate: 'ALL_QUOTA', retryable: false,
+    errorCode: 'PROVIDER_QUOTA_EXCEEDED',
+    details: { attempted: [{ provider: 'whisper', code: 'PROVIDER_QUOTA_EXCEEDED', retryable: false }] },
+  })
+  const qPlan = noProviderFailurePlan(qErr)
+  assert(qPlan.retryable === false && qPlan.delayMs == null, 'ALL_QUOTA → không retry, không delay')
+  const dq = describeFailure(qErr, 'dub.stt')
+  assert(dq.category === 'QUOTA_EXCEEDED' && dq.retryable === false, 'describeFailure giữ QUOTA_EXCEEDED cho ALL_QUOTA')
+
+  // Wiring: catch trong executeStage phải tham khảo plan trước khi quyết định fail.
+  const __dirname = path.dirname(fileURLToPath(import.meta.url))
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'pipeline', 'runner.js'), 'utf8')
+  assert(src.includes('noProviderFailurePlan(err)'), 'executeStage catch tham khảo noProviderFailurePlan')
+  assert(src.includes('plan.retryable'), 'executeStage rẽ nhánh retry/fail theo plan.retryable')
 }
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`)

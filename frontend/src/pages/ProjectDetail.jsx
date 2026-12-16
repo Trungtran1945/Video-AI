@@ -6,10 +6,11 @@ import Layout from '@/components/Layout';
 import Loading from '@/components/Loading';
 import { VideoTimeline } from '@/components/timeline';
 import SubtitleStyleDialog from '@/components/SubtitleStyleDialog';
+import WatermarkDialog from '@/components/WatermarkDialog';
 import { useTimelineStore } from '@/components/timeline';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ArrowLeft, FileText, Video, Mic, Captions, CheckCircle, Loader2, Circle, AlertCircle, AlertTriangle, Play, Pause, Download, RotateCcw, Scissors, Sparkles, Combine, Film, Trash2, FileAudio, Languages, AudioLines, XCircle, Clock, Search, Volume2, ArrowDownToLine, Info, BookOpen, Plus, Zap, Save, Youtube, ExternalLink, Pencil, Copy, ChevronDown, ChevronUp, EyeOff, SlidersHorizontal, Check, X, Settings2 } from 'lucide-react';
-import { STAGE_LABELS, SCRIPT_STAGES, COMPOSER_STAGES, StatusBadge, formatDate, LANGUAGE_LABELS, STYLE_LABELS, VOICE_PROVIDER_LABELS, MODE_LABELS, SOURCE_LANGUAGES, TARGET_LANGUAGES, AUDIO_MODE_LABELS, ACTIVE_STATUSES as SHARED_ACTIVE_STATUSES, isCompletedStatus, YOUTUBE_UNVERIFIED_MAX_DURATION_SEC } from '@/lib/constants';
+import { ArrowLeft, FileText, Video, Mic, Captions, CheckCircle, Loader2, Circle, AlertCircle, AlertTriangle, Play, Pause, Download, RotateCcw, Scissors, Sparkles, Combine, Film, Trash2, FileAudio, Languages, AudioLines, XCircle, Clock, Search, Volume2, ArrowDownToLine, Info, BookOpen, Plus, Zap, Save, Youtube, ExternalLink, Pencil, Copy, ChevronDown, ChevronUp, EyeOff, SlidersHorizontal, Check, X, Settings2, Stamp } from 'lucide-react';
+import { STAGE_LABELS, SCRIPT_STAGES, COMPOSER_STAGES, COMPOSER_THREADS_STAGES, StatusBadge, formatDate, LANGUAGE_LABELS, STYLE_LABELS, VOICE_PROVIDER_LABELS, MODE_LABELS, SOURCE_LANGUAGES, TARGET_LANGUAGES, AUDIO_MODE_LABELS, ACTIVE_STATUSES as SHARED_ACTIVE_STATUSES, isCompletedStatus, YOUTUBE_UNVERIFIED_MAX_DURATION_SEC } from '@/lib/constants';
 import { friendlyJobError } from '@/lib/providerErrorMessage';
 import { resolveStorageUrl, appendCacheBuster, getMediaDownloadUrl, downloadMedia, isMediaVideo } from '@/lib/apiBase';
 import { useJobEvents } from '@/hooks/useJobEvents';
@@ -51,6 +52,8 @@ const stageIcons = {
   'dub.translate': Languages,
   'dub.ttsAlign': AudioLines,
   'dub.render': Video,
+  'composer.fetch': Search,
+  'composer.tts': Mic,
   'composer.ingest': Sparkles,
   'composer.prepare': SlidersHorizontal,
   'composer.render': Video,
@@ -129,6 +132,7 @@ export default function ProjectDetail() {
   const [targetLanguage, setTargetLanguage] = useState('vi');
   const [activeRightTab, setActiveRightTab] = useState('video'); // 'video' | 'info'
   const [subtitleDialogOpen, setSubtitleDialogOpen] = useState(false);
+  const [watermarkDialogOpen, setWatermarkDialogOpen] = useState(false);
   const [retryingStage, setRetryingStage] = useState(null);
   const [timelineMinimized, setTimelineMinimized] = useState(false);
   const [glossaryTerms, setGlossaryTerms] = useState([]);
@@ -224,7 +228,7 @@ export default function ProjectDetail() {
   }, [project?.params]);
 
   const stages = useMemo(() => {
-    if (isComposer) return COMPOSER_STAGES;
+    if (isComposer) return project?.params?.threadsUrl ? COMPOSER_THREADS_STAGES : COMPOSER_STAGES;
     if (isDub) {
       const activeDub = dubConfig.enableDubbing ?? enableDubbing;
       return DUB_STAGES_ALL.filter((s) => {
@@ -234,7 +238,7 @@ export default function ProjectDetail() {
     }
     if (isScript) return SCRIPT_STAGES;
     return SUMMARY_STAGES;
-  }, [isComposer, isDub, dubConfig.enableDubbing, enableDubbing, isScript]);
+  }, [isComposer, isDub, dubConfig.enableDubbing, enableDubbing, isScript, project?.params?.threadsUrl]);
 
   const selectedComposerClip = useMemo(() => {
     return (storeClips || []).find((c) => c.id === storeSelectedClipId) || null;
@@ -2744,6 +2748,16 @@ export default function ProjectDetail() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => setWatermarkDialogOpen(true)}
+                    disabled={isActive}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors disabled:cursor-not-allowed"
+                  >
+                    <Stamp className="w-3.5 h-3.5 text-primary" />
+                    <span>Watermark</span>
+                    {project.params?.watermark?.enabled && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" title="Watermark đang bật" />}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setActiveRightTab('info')}
                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                       activeRightTab === 'info'
@@ -3263,6 +3277,17 @@ export default function ProjectDetail() {
             projectId={id}
             sourceUrl={sourceUrl}
             initialStyle={project?.params?.subtitleStyle}
+            onSaved={load}
+            disabled={isActive}
+          />
+
+          <WatermarkDialog
+            open={watermarkDialogOpen}
+            onOpenChange={setWatermarkDialogOpen}
+            projectId={id}
+            previewUrl={sourceUrl}
+            initialWatermark={project?.params?.watermark}
+            renderStage={isDub ? 'dub.render' : isScript ? 'script.render' : isComposer ? 'composer.render' : 'summary.render'}
             onSaved={load}
             disabled={isActive}
           />

@@ -131,7 +131,9 @@ export async function dubStt(ctx) {
     let res
     try {
       const out = await withProviderFailover(
-        { capability: 'STT', candidates: asrCandidates, maxAttempts: Math.min(4, asrCandidates.length) },
+        // P1: ASR thường chỉ có 1 candidate hiệu lực (Groq) — cho retry transient
+        // cùng candidate tối đa 2 lần trước khi kết luận NO_PROVIDER.
+        { capability: 'STT', candidates: asrCandidates, maxAttempts: Math.min(4, asrCandidates.length), transientSameCandidateRetries: 2 },
         (cand) => callProvider({
           provider: cand.id,
           type: 'asr',

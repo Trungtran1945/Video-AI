@@ -80,6 +80,53 @@ const explicitBody = await explicit.json()
 const explicitRow = await queryOne('SELECT params FROM projects WHERE id = ?', [explicitBody.id])
 assert(JSON.parse(explicitRow.params).subtitleStyle?.fontColor === '#123456', 'explicit per-project style wins over global default')
 
+// SUMMARY used to never inherit the default (only the DUB branch read it).
+const summaryRes = await fetch(`${base}/projects`, {
+  method: 'POST', headers,
+  body: JSON.stringify({
+    mode: 'SUMMARY', title: 'summary-inherits', sourceVideoKey: 'uploads/x.mp4',
+    copyrightAcknowledged: true, videoHash: 'vh-summary',
+  }),
+})
+const summaryBody = await summaryRes.json()
+assert(summaryRes.status === 202, `new summary project created (got ${summaryRes.status})`)
+const summaryRow = await queryOne('SELECT params FROM projects WHERE id = ?', [summaryBody.id])
+assert(JSON.parse(summaryRow.params).subtitleStyle?.fontColor === '#FFD400', 'SUMMARY project inherits global subtitle style')
+
+// SCRIPT_TO_VIDEO: subtitleStyle must survive the params whitelist and inherit.
+async function makeScriptUpload(id) {
+  await insert('script_uploads', {
+    id, user_id: user.id, filename: `${id}.txt`, mime: 'text/plain', byte_size: 10,
+    char_count: 10, sha256: `sha-${id}`, storage_key: `scripts/${id}.txt`, status: 'ready',
+  })
+}
+await makeScriptUpload('su-substyle-1')
+const scriptRes = await fetch(`${base}/projects`, {
+  method: 'POST', headers,
+  body: JSON.stringify({
+    mode: 'SCRIPT_TO_VIDEO', title: 'script-inherits', scriptUploadId: 'su-substyle-1',
+    copyrightAcknowledged: true, aspectRatio: '16:9',
+  }),
+})
+const scriptBody = await scriptRes.json()
+assert(scriptRes.status === 202, `new script project created (got ${scriptRes.status})`)
+const scriptRow = await queryOne('SELECT params FROM projects WHERE id = ?', [scriptBody.id])
+assert(JSON.parse(scriptRow.params).subtitleStyle?.fontColor === '#FFD400', 'SCRIPT_TO_VIDEO project inherits global subtitle style')
+
+await makeScriptUpload('su-substyle-2')
+const scriptExplicitRes = await fetch(`${base}/projects`, {
+  method: 'POST', headers,
+  body: JSON.stringify({
+    mode: 'SCRIPT_TO_VIDEO', title: 'script-explicit', scriptUploadId: 'su-substyle-2',
+    copyrightAcknowledged: true, aspectRatio: '16:9',
+    params: { subtitleStyle: { fontColor: '#123456' } },
+  }),
+})
+const scriptExplicitBody = await scriptExplicitRes.json()
+const scriptExplicitRow = await queryOne('SELECT params FROM projects WHERE id = ?', [scriptExplicitBody.id])
+assert(JSON.parse(scriptExplicitRow.params).subtitleStyle?.fontColor === '#123456',
+  'SCRIPT_TO_VIDEO keeps an explicit subtitleStyle in params (whitelist)')
+
 // Invalid values are normalised rather than rejected on the settings route.
 const badRes = await fetch(`${base}/settings`, {
   method: 'PUT', headers,

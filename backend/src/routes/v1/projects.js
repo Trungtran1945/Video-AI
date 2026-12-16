@@ -14,7 +14,7 @@ import { runPipeline, isPipelineRunning, stagesForProject } from '../../pipeline
 import { collectProjectKeys, runCleanupTask } from '../../services/projectCleanup.js'
 import { cancelProjectUseCase } from '../../usecases/cancelProjectUseCase.js'
 import { sendError, ERR } from '../../lib/httpError.js'
-import { firstRunnableStage, projectDir, resolveStorageKey } from '../../pipeline/context.js'
+import { firstRunnableStage, projectDir, ensureDir, resolveStorageKey } from '../../pipeline/context.js'
 import { TRANSLATION_VERSION, isCacheCompatible, parseProjectParams } from '../../lib/cacheKey.js'
 import { computeProjectFingerprint } from '../../lib/idempotencyFingerprint.js'
 import { hasHardTranslationError } from '../../pipeline/stages/dubTranslate.js'
@@ -27,13 +27,23 @@ import {
   releaseScriptUpload,
 } from '../../services/scriptUploadService.js'
 import { isPathInside } from '../../lib/safePath.js'
-import { formatAsset } from './composerAssets.js'
+import { formatAsset, checkMediaSignature } from './composerAssets.js'
 import { checkDiskSpace } from '../../lib/diskGuard.js'
 import { formatClip, formatTrack } from '../../services/composerService.js'
+import { normalizeThreadsUrl } from '../../services/threadsService.js'
 import { validateBody, validateParams } from '../../middleware/validate.js'
 import { createProjectSchema, idParamSchema } from '../../validation/schemas.js'
 import { protectFields } from '../../middleware/massAssignment.js'
 import { normalizeSubtitleStyle, parseSubtitleStyle, SUBTITLE_FONT_FAMILIES } from '../../lib/subtitleStyle.js'
+import multer from 'multer'
+import { probe } from '../../media/ffmpeg.js'
+import { detectFileSignature } from '../../lib/fileValidation.js'
+import { uploadRateLimiter } from '../../middleware/rateLimiter.js'
+import {
+  WATERMARK_LIMITS,
+  normalizeWatermarkConfig,
+  parseWatermarkConfig,
+} from '../../lib/watermark.js'
 
 const router = Router()
 router.use(authMiddleware)
@@ -57,6 +67,8 @@ const isScriptMode = (mode) => normalizeMode(mode) === 'SCRIPT_TO_VIDEO'
 const VOICE_ID_RE = /^[A-Za-z0-9._-]{1,64}$/
 const SCRIPT_IMAGE_PROVIDERS = new Set(['slide', 'mock'])
 const SCRIPT_ASPECTS = new Set(['16:9', '9:16'])
+// Modes whose render burns subtitles and therefore consume the default style.
+const SUBTITLE_MODES = new Set(['TRANSLATE_DUB', 'SUMMARY', 'SCRIPT_TO_VIDEO'])
 const SAFE_SOURCE_KEY_RE = /^uploads\/[A-Za-z0-9._-]+\.(mp4|m4v|mov|mkv|webm|avi)$/i
 const UUID_SOURCE_KEY_RE = /^uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(mp4|m4v|mov|mkv|webm|avi)$/i
 
@@ -237,6 +249,8 @@ router.post('/', validateBody(createProjectSchema), protectFields(['user_id', 'r
         imageProvider,
         burnSubtitles,
         speed: 1,
+        // Giữ style người dùng gửi kèm; mặc định của user được áp sau nhánh mode.
+        ...(rawParams.subtitleStyle ? { subtitleStyle: normalizeSubtitleStyle(rawParams.subtitleStyle) } : {}),
       }
     }
 
@@ -253,6 +267,23 @@ router.post('/', validateBody(createProjectSchema), protectFields(['user_id', 'r
         outputFormat: b.params?.outputFormat || 'mp4',
         defaultBackground: b.params?.defaultBackground || '#0F1117',
         ...(b.params && typeof b.params === 'object' ? b.params : {}),
+      }
+      if (params.threadsUrl) {
+        // Bản Threads tự động: chỉ nhận link threads.net/threads.com, giọng edge_tts.
+        try {
+          params.threadsUrl = normalizeThreadsUrl(params.threadsUrl)
+        } catch (e) {
+          return sendError(res, 400, ERR.VALIDATION, e.message, { field: 'threadsUrl' })
+        }
+        params.template = 'threads-parkour'
+        params.width = 1080
+        params.height = 1920
+        params.voiceProvider = 'edge_tts'
+        const voiceId = params.voiceId == null || params.voiceId === '' ? null : String(params.voiceId)
+        if (voiceId && !VOICE_ID_RE.test(voiceId)) {
+          return sendError(res, 400, ERR.VALIDATION, 'voiceId must match [A-Za-z0-9._-]{1,64}', { field: 'voiceId' })
+        }
+        params.voiceId = voiceId
       }
     } else if (mode === 'TRANSLATE_DUB') {
 
@@ -287,15 +318,17 @@ router.post('/', validateBody(createProjectSchema), protectFields(['user_id', 'r
 
       params.outputFormat = ['mp4', 'mkv'].includes(b.outputFormat) ? b.outputFormat : 'mp4'
       params.translationVersion = TRANSLATION_VERSION
-      // Dự án mới kế thừa style phụ đề mặc định của user; style truyền rõ thắng.
-      if (!params.subtitleStyle) {
-        const userSettings = await queryOne(
-          'SELECT default_subtitle_style FROM settings WHERE user_id = ?',
-          [req.user.id]
-        )
-        const globalStyle = parseSubtitleStyle(userSettings?.default_subtitle_style)
-        if (globalStyle) params.subtitleStyle = globalStyle
-      }
+    }
+    // Mọi mode có đốt phụ đề đều kế thừa style phụ đề mặc định của user
+    // (SUMMARY/SCRIPT từng bị bỏ quên nên màu chữ & nền không bao giờ đổi).
+    // Style truyền rõ trong params vẫn thắng.
+    if (!params.subtitleStyle && SUBTITLE_MODES.has(mode)) {
+      const userSettings = await queryOne(
+        'SELECT default_subtitle_style FROM settings WHERE user_id = ?',
+        [req.user.id]
+      )
+      const globalStyle = parseSubtitleStyle(userSettings?.default_subtitle_style)
+      if (globalStyle) params.subtitleStyle = globalStyle
     }
 
     let admission
@@ -318,7 +351,7 @@ router.post('/', validateBody(createProjectSchema), protectFields(['user_id', 'r
         language: b.language || (mode === 'TRANSLATE_DUB' ? (params.targetLanguage || 'vi') : 'vi'),
         style: b.style || (mode === 'SUMMARY' ? 'cinematic' : (params.stylePreset || null)),
         targetDurationSec: Number(b.targetDurationSec) || (mode === 'SUMMARY' ? 1500 : 60),
-        aspectRatio: b.aspectRatio || '16:9',
+        aspectRatio: (mode === 'MEDIA_COMPOSER' && params.threadsUrl) ? '9:16' : (b.aspectRatio || '16:9'),
         params,
         sourceVideoKey: scriptMode || mode === 'MEDIA_COMPOSER' ? null : validatedSourceVideoKey,
         videoHash: scriptMode || mode === 'MEDIA_COMPOSER' ? null : (b.videoHash || null),
@@ -460,9 +493,9 @@ router.post('/', validateBody(createProjectSchema), protectFields(['user_id', 'r
     // Kick off the real pipeline asynchronously — LUÔN CUỐI CÙNG, sau khi
     // copy cache xong (tránh race: stage skip-if-exists đọc nhầm bảng rỗng
     // hoặc ghi đè song song với copy). Bỏ qua khi copy lỗi (project đã về
-    // queued, drainQueued nhận chạy lại khi có slot). MEDIA_COMPOSER bắt đầu từ pending,
-    // người dùng chuẩn bị tư liệu xong mới render thủ công.
-    if (status === 'pending' && !transcriptCopyFailed && mode !== 'MEDIA_COMPOSER') {
+    // queued, drainQueued nhận chạy lại khi có slot). MEDIA_COMPOSER thường bắt đầu từ pending
+    // để dựng thủ công; bản Threads (params.threadsUrl) tự chạy pipeline ngay.
+    if (status === 'pending' && !transcriptCopyFailed && (mode !== 'MEDIA_COMPOSER' || params.threadsUrl)) {
       createProjectPostDeps.runPipeline(project.id, null, admission.runToken, { parkAfterAnalysis: scriptMode })
         .catch((e) => console.error('[Pipeline] start failed', e))
     }
@@ -1412,6 +1445,215 @@ router.patch('/:id/subtitle-style', validateParams(idParamSchema), requireProjec
     res.json({ params: nextParams, outputStale: state.outputStale, output: state.output })
   } catch (err) {
     console.error('Update subtitle style error:', err)
+    sendError(res, 500, 'INTERNAL_ERROR', 'Internal server error')
+  }
+})
+
+// ── Watermark: ảnh logo gắn lên video ở bước render cuối (xem media/watermark.js).
+// Cấu hình lưu ở params.watermark; không tăng transcript_version.
+const watermarkUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, _file, cb) => {
+      try {
+        cb(null, ensureDir(path.join(projectDir(req.params.id), 'watermark', '.tmp')))
+      } catch (err) { cb(err) }
+    },
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname || '').toLowerCase().slice(0, 10)
+      cb(null, `${uuidv4()}${ext || '.tmp'}`)
+    },
+  }),
+  limits: { fileSize: WATERMARK_LIMITS.maxImageBytes, files: 1 },
+})
+function watermarkUploadHandler(req, res, next) {
+  watermarkUpload.single('file')(req, res, (err) => {
+    if (!err) return next()
+    if (err?.code === 'LIMIT_FILE_SIZE') {
+      return sendError(res, 413, 'FILE_TOO_LARGE', 'Ảnh watermark tối đa 10 MB', { field: 'file' })
+    }
+    return sendError(res, 400, 'UPLOAD_ERROR', err.message || 'Lỗi tải lên ảnh watermark')
+  })
+}
+const WATERMARK_IMAGE_FORMATS = new Set(['png', 'jpeg', 'webp'])
+
+// POST /api/v1/projects/:id/watermark/image — tải ảnh logo (thay ảnh cũ nếu có).
+router.post('/:id/watermark/image', validateParams(idParamSchema), requireProjectOwner, uploadRateLimiter, watermarkUploadHandler, async (req, res) => {
+  const project = req.project
+  const tmpFile = req.file?.path || null
+  let savedPath = null
+  const cleanupTmp = () => { try { if (tmpFile && fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile) } catch (_) {} }
+  try {
+    if (await isPipelineRunning(project.id)) {
+      cleanupTmp()
+      return sendError(res, 409, 'PIPELINE_RUNNING', 'Pipeline đang chạy — đợi xong rồi đổi watermark')
+    }
+    if (!req.file) {
+      return sendError(res, 400, ERR.VALIDATION, 'Cần tải lên một ảnh watermark', { field: 'file' })
+    }
+    const disk = await checkDiskSpace()
+    if (!disk.ok) {
+      cleanupTmp()
+      return sendError(res, 507, 'STORAGE_FULL', 'Máy chủ tạm hết dung lượng lưu trữ. Vui lòng thử lại sau.', { freeBytes: disk.freeBytes, minFreeBytes: disk.minFreeBytes })
+    }
+    if (!checkMediaSignature(tmpFile)) {
+      cleanupTmp()
+      return sendError(res, 400, 'UNSUPPORTED_MEDIA_TYPE', 'Tệp tải lên không phải ảnh hợp lệ hoặc chứa nội dung không an toàn', { field: 'file' })
+    }
+    const fd = fs.openSync(tmpFile, 'r')
+    let detected
+    try {
+      const head = Buffer.alloc(4096)
+      const bytes = fs.readSync(fd, head, 0, 4096, 0)
+      detected = detectFileSignature(head.subarray(0, bytes))
+    } finally { fs.closeSync(fd) }
+    if (!detected || detected.type !== 'image' || !WATERMARK_IMAGE_FORMATS.has(detected.format)) {
+      cleanupTmp()
+      return sendError(res, 400, 'UNSUPPORTED_MEDIA_TYPE', 'Chỉ chấp nhận ảnh PNG, JPG hoặc WebP làm watermark', { field: 'file' })
+    }
+    const info = await probe(tmpFile).catch(() => null)
+    if (!info?.width || !info?.height
+      || info.width > WATERMARK_LIMITS.maxImageDimension
+      || info.height > WATERMARK_LIMITS.maxImageDimension) {
+      cleanupTmp()
+      return sendError(res, 400, ERR.VALIDATION, 'Không đọc được kích thước ảnh hoặc ảnh quá lớn', { field: 'file' })
+    }
+
+    const dir = ensureDir(path.join(projectDir(project.id), 'watermark'))
+    const finalName = `logo-${uuidv4()}${detected.ext}`
+    savedPath = path.join(dir, finalName)
+    fs.renameSync(tmpFile, savedPath)
+    const imageKey = `projects/${project.id}/watermark/${finalName}`
+
+    const prevParams = parseProjectParams(project.params)
+    const prev = parseWatermarkConfig(prevParams.watermark) || normalizeWatermarkConfig(null)
+    const now = new Date().toISOString()
+    const next = normalizeWatermarkConfig({
+      ...prev,
+      imageKey,
+      imageName: path.basename(req.file.originalname || 'logo').slice(0, 255),
+      imageWidth: info.width,
+      imageHeight: info.height,
+      updatedAt: now,
+    })
+    const nextParams = { ...prevParams, watermark: next }
+    await run('UPDATE projects SET params = ?, updated_at = ? WHERE id = ?', [JSON.stringify(nextParams), now, project.id])
+
+    if (prev.imageKey && prev.imageKey !== imageKey) {
+      const oldAbs = resolveStorageKey(prev.imageKey)
+      if (oldAbs && isPathInside(dir, oldAbs) && fs.existsSync(oldAbs)) {
+        try { fs.unlinkSync(oldAbs) } catch (_) {}
+      }
+    }
+    res.json({
+      watermark: next,
+      imageKey,
+      url: `/storage/${imageKey}`,
+      width: info.width,
+      height: info.height,
+      mime: detected.mime,
+      name: next.imageName,
+    })
+  } catch (err) {
+    cleanupTmp()
+    if (savedPath) { try { if (fs.existsSync(savedPath)) fs.unlinkSync(savedPath) } catch (_) {} }
+    console.error('Upload watermark image error:', err)
+    sendError(res, 500, 'INTERNAL_ERROR', 'Internal server error')
+  }
+})
+
+// PATCH /api/v1/projects/:id/watermark — vị trí/độ mờ/bề rộng/bật-tắt.
+// imageKey chỉ do route upload ở trên đặt; client không tự chỉ định đường dẫn.
+router.patch('/:id/watermark', validateParams(idParamSchema), requireProjectOwner, async (req, res) => {
+  try {
+    const project = req.project
+    if (await isPipelineRunning(project.id)) {
+      return sendError(res, 409, 'PIPELINE_RUNNING', 'Pipeline đang chạy — đợi xong rồi đổi watermark')
+    }
+    const raw = req.body
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return sendError(res, 400, ERR.VALIDATION, 'Payload watermark không hợp lệ')
+    }
+    const ALLOWED = ['enabled', 'x', 'y', 'widthRatio', 'opacity']
+    const bad = (field, message) => sendError(res, 400, ERR.VALIDATION, message, { field })
+    const unknown = Object.keys(raw).find((k) => !ALLOWED.includes(k))
+    if (unknown) return bad(unknown, `Trường không hợp lệ: ${unknown}`)
+    let firstBad = false
+    const finite = (field, lo, hi) => {
+      if (firstBad || raw[field] === undefined) return null
+      const n = Number(raw[field])
+      if (!Number.isFinite(n) || n < lo || n > hi) {
+        firstBad = true
+        bad(field, `${field} phải trong ${lo}..${hi}`)
+        return null
+      }
+      return n
+    }
+    if (raw.enabled !== undefined && typeof raw.enabled !== 'boolean') return bad('enabled', 'enabled phải là boolean')
+    const x = finite('x', 0, 1)
+    const y = finite('y', 0, 1)
+    const widthRatio = finite('widthRatio', WATERMARK_LIMITS.minWidthRatio, WATERMARK_LIMITS.maxWidthRatio)
+    const opacity = finite('opacity', WATERMARK_LIMITS.minOpacity, WATERMARK_LIMITS.maxOpacity)
+    if (firstBad) return
+
+    const prevParams = parseProjectParams(project.params)
+    const prev = parseWatermarkConfig(prevParams.watermark) || normalizeWatermarkConfig(null)
+    if (raw.enabled === true && !prev.imageKey) {
+      return bad('enabled', 'Chưa tải ảnh watermark — hãy tải ảnh trước khi bật')
+    }
+    const next = normalizeWatermarkConfig({
+      ...prev,
+      ...(raw.enabled !== undefined ? { enabled: raw.enabled } : {}),
+      ...(x !== null ? { x } : {}),
+      ...(y !== null ? { y } : {}),
+      ...(widthRatio !== null ? { widthRatio } : {}),
+      ...(opacity !== null ? { opacity } : {}),
+      updatedAt: new Date().toISOString(),
+    })
+    const nextParams = { ...prevParams, watermark: next }
+    await run(
+      'UPDATE projects SET params = ?, updated_at = ? WHERE id = ?',
+      [JSON.stringify(nextParams), next.updatedAt, project.id]
+    )
+    res.json({ watermark: next, params: nextParams })
+  } catch (err) {
+    console.error('Update watermark error:', err)
+    sendError(res, 500, 'INTERNAL_ERROR', 'Internal server error')
+  }
+})
+
+// DELETE /api/v1/projects/:id/watermark/image — xoá ảnh và tắt watermark.
+router.delete('/:id/watermark/image', validateParams(idParamSchema), requireProjectOwner, async (req, res) => {
+  try {
+    const project = req.project
+    if (await isPipelineRunning(project.id)) {
+      return sendError(res, 409, 'PIPELINE_RUNNING', 'Pipeline đang chạy — đợi xong rồi xoá watermark')
+    }
+    const prevParams = parseProjectParams(project.params)
+    const prev = parseWatermarkConfig(prevParams.watermark) || normalizeWatermarkConfig(null)
+    const dir = projectDir(project.id)
+    if (prev.imageKey) {
+      const abs = resolveStorageKey(prev.imageKey)
+      if (abs && isPathInside(dir, abs) && fs.existsSync(abs)) {
+        try { fs.unlinkSync(abs) } catch (_) {}
+      }
+    }
+    const next = normalizeWatermarkConfig({
+      ...prev,
+      enabled: false,
+      imageKey: null,
+      imageName: null,
+      imageWidth: null,
+      imageHeight: null,
+      updatedAt: new Date().toISOString(),
+    })
+    const nextParams = { ...prevParams, watermark: next }
+    await run(
+      'UPDATE projects SET params = ?, updated_at = ? WHERE id = ?',
+      [JSON.stringify(nextParams), next.updatedAt, project.id]
+    )
+    res.json({ watermark: next, params: nextParams })
+  } catch (err) {
+    console.error('Delete watermark image error:', err)
     sendError(res, 500, 'INTERNAL_ERROR', 'Internal server error')
   }
 })

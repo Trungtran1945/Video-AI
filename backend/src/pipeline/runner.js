@@ -15,6 +15,8 @@ import {
 import eventBus from './eventBus.js'
 import { safeAddNotify } from '../queue/notifyQueue.js'
 import { classifyProviderError, ERROR_KINDS, ERROR_CODES, cooldownMsForCode } from '../lib/providerErrors.js'
+import { classifyAggregateFailover, aggregateRetryAfterMs } from '../lib/providerFailover.js'
+import { renderTimeoutMs } from '../lib/renderBudget.js'
 import { firstRunnableStage } from './context.js'
 import { clearTranscript, clearTtsLinks } from '../services/transcriptMutationService.js'
 import { listProvidersForCapability } from '../providers/registry.js'
@@ -138,6 +140,8 @@ import scriptRender from './stages/scriptRender.js'
 import composerIngest from './stages/composerIngest.js'
 import composerPrepare from './stages/composerPrepare.js'
 import composerRender from './stages/composerRender.js'
+import composerFetch from './stages/composerFetch.js'
+import composerTts from './stages/composerTts.js'
 
 function isDubProject(project) {
   return String(project?.mode || '').toUpperCase().replace('-', '_') === 'TRANSLATE_DUB'
@@ -373,6 +377,12 @@ export const STAGES = {
 export function stagesForProject(projectOrMode) {
   const project = typeof projectOrMode === 'string' ? { mode: projectOrMode, params: '{}' } : (projectOrMode || {})
   const mode = String(project.mode || '').toUpperCase().replace('-', '_')
+  if (mode === 'MEDIA_COMPOSER') {
+    // Bản Threads tự động (params.threadsUrl): lấy bài + tạo giọng đọc trước khi dựng timeline thủ công.
+    const cp = typeof project.params === 'string' ? parseJsonSafe(project.params, {}) : (project.params || {})
+    if (cp.threadsUrl) return ['composer.fetch', 'composer.tts', ...STAGES.MEDIA_COMPOSER]
+    return [...STAGES.MEDIA_COMPOSER]
+  }
   if (mode !== 'TRANSLATE_DUB') return (STAGES[mode] || []).flat()
 
   const params = typeof project.params === 'string' ? parseJsonSafe(project.params, {}) : (project.params || {})
@@ -444,6 +454,8 @@ const STAGE_IMPL = {
   'composer.ingest': composerIngest,
   'composer.prepare': composerPrepare,
   'composer.render': composerRender,
+  'composer.fetch': composerFetch,
+  'composer.tts': composerTts,
 }
 
 // Test seam: regression test thay stage impl bằng fake (không chạy provider/
@@ -478,6 +490,8 @@ const STAGE_PROVIDER = {
   'composer.ingest': 'core',
   'composer.prepare': 'ffmpeg',
   'composer.render': 'ffmpeg',
+  'composer.fetch': 'core',
+  'composer.tts': 'tts',
 }
 
 const RESETS = {
@@ -509,6 +523,10 @@ const RESETS = {
   'composer.ingest': ['outputs'],
   'composer.prepare': ['outputs'],
   'composer.render': ['outputs'],
+  'composer.fetch': ['assets', 'clips', 'audios', 'outputs'],
+  // Không xoá 'audios': nhạc nền/SFX mẫu cũng nằm trong bảng audios và bị xoá nhầm.
+  // composerTts tự dọn riêng các audio kind='voiceover' cũ.
+  'composer.tts': ['clips', 'outputs'],
 }
 
 // Stages whose impl calls an AI provider (registry capability names).
@@ -594,7 +612,7 @@ async function clearArtifacts(projectId, kinds, runToken = null) {
       try { fs.unlinkSync(path.join(dir, 'subtitles.srt')) } catch (_) {}
       try { fs.unlinkSync(path.join(dir, 'subtitles.ass')) } catch (_) {}
     } else if (kind === 'outputs') {
-      for (const tempName of ['masked.mp4', 'burned.mp4', 'final.mp4', 'final.mkv', 'dub_track.wav', 'thumb.jpg']) {
+      for (const tempName of ['masked.mp4', 'burned.mp4', 'final.mp4', 'final.mkv', 'final_watermarked.mp4', 'final_watermarked.mkv', 'dub_track.wav', 'thumb.jpg']) {
         try { fs.unlinkSync(path.join(dir, tempName)) } catch (_) {}
       }
       await runOwnedSql(
@@ -653,6 +671,52 @@ function checkInputs(project) {
   }
 }
 
+// P0: quyết định retry/fail cho NO_PROVIDER_AVAILABLE theo aggregate mà
+// failover đã tính (BE-F02) thay vì fail-fast mù. ALL_TRANSIENT (429/timeout/
+// mạng/503) tự khỏi theo thời gian → runner park tới mốc Retry-After;
+// ALL_QUOTA/AUTH/PERMISSION/CONFIGURATION không tự khỏi → fail với nhãn đúng.
+// delayMs: hint của provider (err.retryAfterMs / attempted) nếu có, ngược lại
+// cooldown mặc định của mã lỗi đầu tiên.
+export function noProviderFailurePlan(err) {
+  const attempted = Array.isArray(err?.details?.attempted) ? err.details.attempted : []
+  const aggregate = err?.aggregate || classifyAggregateFailover(attempted)
+  const code = errorCodeOf(err) || attempted[0]?.code || ERROR_CODES.PROVIDER_QUOTA_EXCEEDED
+  const retryable = err?.retryable === true || aggregate === 'ALL_TRANSIENT'
+  let delayMs = null
+  if (retryable) {
+    const hinted = Number(err?.retryAfterMs)
+    const fromAttempts = aggregateRetryAfterMs(attempted)
+    delayMs = (Number.isFinite(hinted) && hinted > 0 ? hinted : fromAttempts) ?? cooldownMsForCode(code)
+  }
+  return { aggregate, code, retryable, delayMs, attempted }
+}
+
+function noProviderFailureMessage(err, plan) {
+  const attempted = plan?.attempted || []
+  const detail = attempted.length
+    ? ` (đã thử ${attempted.length} provider: ${attempted.map((a) => `${a.provider}:${a.code}`).join(', ')})`
+    : ''
+  const root = String(err?.message || '').slice(0, 300)
+  const code = plan?.code || ERROR_CODES.PROVIDER_QUOTA_EXCEEDED
+  const aggregate = plan?.aggregate
+  if (aggregate === 'ALL_TRANSIENT' || plan?.retryable) {
+    return `[${code}] Các nhà cung cấp AI đang bận hoặc gặp lỗi tạm thời (giới hạn tần suất/timeout/mạng).${detail} Gốc: ${root}`
+  }
+  if (aggregate === 'ALL_QUOTA' || code === ERROR_CODES.PROVIDER_QUOTA_EXCEEDED) {
+    return `[${code}] AI provider đã hết quota. Hệ thống đã thử provider dự phòng nếu có. Vui lòng thử lại sau hoặc cấu hình provider khác.${detail} Gốc: ${root}`
+  }
+  if (aggregate === 'ALL_AUTH' || code === ERROR_CODES.PROVIDER_AUTH_FAILED) {
+    return `[${code}] Xác thực API thất bại trên tất cả nhà cung cấp AI. Vui lòng kiểm tra API Key trong trang Cài đặt.${detail} Gốc: ${root}`
+  }
+  if (aggregate === 'ALL_PERMISSION' || code === ERROR_CODES.PROVIDER_PERMISSION_DENIED) {
+    return `[${code}] Không có quyền truy cập mô hình AI trên các nhà cung cấp. Vui lòng kiểm tra quyền tài khoản API.${detail} Gốc: ${root}`
+  }
+  if (aggregate === 'ALL_CONFIGURATION' || code === ERROR_CODES.PROVIDER_MODEL_NOT_FOUND || code === ERROR_CODES.PROVIDER_INVALID_REQUEST) {
+    return `[${code}] Cấu hình yêu cầu AI không hợp lệ hoặc mô hình không tồn tại trên các nhà cung cấp.${detail} Gốc: ${root}`
+  }
+  return `[${code}] Tất cả nhà cung cấp AI đều thất bại.${detail} Gốc: ${root}`
+}
+
 export function describeFailure(errOrMessage, stage) {
   const err = typeof errOrMessage === 'string' ? { message: errOrMessage } : (errOrMessage || {})
   const message = String(err?.message || errOrMessage || '')
@@ -660,7 +724,16 @@ export function describeFailure(errOrMessage, stage) {
     return { category: 'VALIDATION', retryable: false, provider: STAGE_PROVIDER[stage] || 'core', errorCode: null }
   }
   if (err?.code === 'NO_PROVIDER_AVAILABLE' || isQuotaError(err)) {
-    return { category: 'QUOTA_EXCEEDED', retryable: false, provider: STAGE_PROVIDER[stage] || 'core', errorCode: errorCodeOf(err) || ERROR_CODES.PROVIDER_QUOTA_EXCEEDED }
+    const plan = noProviderFailurePlan(err)
+    if (plan.retryable) {
+      return { category: 'TRANSIENT', retryable: true, provider: STAGE_PROVIDER[stage] || 'core', errorCode: plan.code }
+    }
+    const category = plan.aggregate === 'ALL_AUTH' || plan.aggregate === 'ALL_PERMISSION'
+      ? 'PERMANENT'
+      : plan.aggregate === 'ALL_CONFIGURATION'
+        ? 'CONFIGURATION'
+        : 'QUOTA_EXCEEDED'
+    return { category, retryable: false, provider: STAGE_PROVIDER[stage] || 'core', errorCode: plan.code }
   }
   if (isRateLimitError(err)) {
     return { category: 'RATE_LIMIT', retryable: true, provider: STAGE_PROVIDER[stage] || 'core', errorCode: ERROR_CODES.PROVIDER_RATE_LIMITED }
@@ -800,8 +873,20 @@ const STAGE_TIMEOUTS = {
   'script.analyze': 20 * 60 * 1000,
   'summary.align': 15 * 60 * 1000,
   'dub.ttsAlign': 15 * 60 * 1000,
+  'composer.fetch': 10 * 60 * 1000,
+  'composer.tts': 30 * 60 * 1000,
 }
 const DEFAULT_STAGE_TIMEOUT = 15 * 60 * 1000
+// Encode stages scale with the source length: a 36-minute 1080p burn is ~11
+// minutes on NVENC and ~28 on libx264, so a flat 30-minute cap kills healthy runs.
+const RENDER_STAGES = new Set(['summary.render', 'dub.render', 'script.render'])
+function stageTimeoutFor(jobType, project) {
+  const base = STAGE_TIMEOUTS[jobType] || DEFAULT_STAGE_TIMEOUT
+  if (!RENDER_STAGES.has(jobType)) return base
+  // Burn budget + headroom for mux/thumbnail/watermark. The burn has its own
+  // timeout+stall watchdog, so it must fire before this outer stage timeout.
+  return Math.max(base, renderTimeoutMs(project?.target_duration_sec) + 10 * 60 * 1000)
+}
 
 // Execute ONE stage end-to-end (reset → running → impl → success/fail).
 // Trả về true nếu thành công/skip, false nếu thất bại.
@@ -917,7 +1002,7 @@ export async function executeStage(project, job, settings, setProgress, results,
 
     const impl = stageImplOverrides.get(job.type) || STAGE_IMPL[job.type]
     if (!impl) throw new Error(`Stage không được hỗ trợ: ${job.type}`)
-    const stageTimeout = STAGE_TIMEOUTS[job.type] || DEFAULT_STAGE_TIMEOUT
+    const stageTimeout = stageTimeoutFor(job.type, project)
     if (job.type === 'dub.render') {
       // Diagnostic payload: the generation snapshot the output is attributed to
       // (never a re-read of the current project revision).
@@ -1005,15 +1090,43 @@ export async function executeStage(project, job, settings, setProgress, results,
       await failJob(job, projectId, err.message, runToken)
       return false
     }
-    // Quota / no-provider: stage failover already tried every key — parking
-    // as retry would just loop on depleted keys. Fail fast with root cause.
+    // No-provider: failover đã thử mọi key. Phân nhánh theo aggregate (P0):
+    // ALL_TRANSIENT tự khỏi theo thời gian → park/retry tới mốc Retry-After
+    // (bounded theo RETRY_POLICY của stage) thay vì fail ngay — vụ Groq 429
+    // 2026-12-15 bị gán nhãn "hết quota" và fail cứng ở đây. Quota/auth/
+    // permission/configuration không tự khỏi → fail fast với nhãn đúng loại.
     if (err?.code === 'NO_PROVIDER_AVAILABLE' || isQuotaError(err) || err?.code === ERROR_CODES.PROVIDER_QUOTA_EXCEEDED || err?.errorCode === ERROR_CODES.PROVIDER_QUOTA_EXCEEDED) {
-      const code = errorCodeOf(err) || ERROR_CODES.PROVIDER_QUOTA_EXCEEDED
-      const detail = err?.details?.attempted
-        ? ` (đã thử ${err.details.attempted.length} provider: ${err.details.attempted.map((a) => `${a.provider}:${a.code}`).join(', ')})`
-        : ''
-      const quotaMsg = `[${code}] AI provider đã hết quota. Hệ thống đã thử provider dự phòng nếu có. Vui lòng thử lại sau hoặc cấu hình provider khác.${detail} Gốc: ${String(err.message || '').slice(0, 300)}`
-      await failJob(job, projectId, quotaMsg, runToken)
+      const plan = noProviderFailurePlan(err)
+      if (plan.retryable) {
+        const policy = RETRY_POLICY[job.type] || { maxRetries: 5 }
+        const attempts = (job.attempts || 0) + 1
+        if (attempts > policy.maxRetries) {
+          await failJob(job, projectId, `${noProviderFailureMessage(err, plan)} Đã thử lại ${attempts - 1} lần vẫn gặp lỗi tạm thời.`, runToken)
+          return false
+        }
+        const delayMs = plan.delayMs ?? 60_000
+        const nextRetryAt = new Date(Date.now() + delayMs).toISOString()
+        const detail = plan.attempted.length
+          ? ` (đã thử ${plan.attempted.length} provider: ${plan.attempted.map((a) => `${a.provider}:${a.code}`).join(', ')})`
+          : ''
+        const retryUpdated = await updateGenerationJobOwned(projectId, job.id, {
+          status: 'retry',
+          step: 'transient',
+          attempts,
+          next_retry_at: nextRetryAt,
+          error_message: `Transient [${plan.code}/${plan.aggregate}]: ${String(err.message || '').slice(0, 300)}${detail}`,
+        }, runToken)
+        if (!retryUpdated) return false
+        eventBus.publish(projectId, {
+          stage: job.type,
+          status: 'retry',
+          nextRetryAt,
+          percent: 0,
+        })
+        logStageFailure({ projectId, stage: job.type, errOrMessage: err, attempt: attempts, nextRetryAt })
+        return 'waiting'
+      }
+      await failJob(job, projectId, noProviderFailureMessage(err, plan), runToken)
       return false
     }
     if (isRateLimitError(err)) {

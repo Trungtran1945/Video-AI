@@ -17,6 +17,13 @@ export const projectsApi = {
     api.post(`/projects/${id}/regenerate`, fromStage ? { fromStage } : {}).then((r) => r.data),
   updateDubbing: (id, body) => api.patch(`/projects/${id}/dubbing`, body).then((r) => r.data),
   updateSubtitleStyle: (id, body) => api.patch(`/projects/${id}/subtitle-style`, body).then((r) => r.data),
+  uploadWatermarkImage: (id, file) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return api.post(`/projects/${id}/watermark/image`, fd).then((r) => r.data)
+  },
+  updateWatermark: (id, body) => api.patch(`/projects/${id}/watermark`, body).then((r) => r.data),
+  deleteWatermarkImage: (id) => api.delete(`/projects/${id}/watermark/image`).then((r) => r.data),
   remove: (id) => api.delete(`/projects/${id}`).then((r) => r.data),
   // Pipeline tự chạy sau POST /projects; chạy lại dùng regenerate()/retryJob()/redub().
   // Hai endpoint start thủ công của backend không có nút UI nào gọi → gỡ khỏi client.

@@ -58,7 +58,7 @@ export function friendlyJobError(raw) {
     // cả hai (dạng "[SEMANTIC_BLOCK] ... number mismatch (8→)").
     if (/number mismatch/i.test(msg)) {
       const m = msg.match(/number mismatch \(([^)]*)\)/i)
-      return `Bản dịch làm mất hoặc đổi chữ số (${m ? m[1] : 'số không khớp'}). Mở tab Transcript, tìm đúng câu theo số thứ tự + nội dung gốc trong thông báo, rồi ghi lại chữ số dạng digit (vd: 8, không viết "tám"). Sau đó nhấn Chạy lại.`
+      return `Bản dịch làm mất hoặc đổi chữ số (${m ? m[1] : 'số không khớp'}). Mở tab Transcript, tìm đúng câu theo số thứ tự + nội dung gốc trong thông báo, rồi ghi lại đúng giá trị số như câu gốc — ưu tiên dạng digit (vd: 8); nếu viết bằng chữ thì phải cùng giá trị ("tám" cho 8). Sau đó nhấn Chạy lại.`
     }
     if (/SEMANTIC_BLOCK/i.test(msg)) {
       return 'Bản dịch có câu vi phạm quy tắc ngữ nghĩa hoặc lỗi nặng (lỗi kèm số thứ tự và nội dung gốc) — Vui lòng mở tab Transcript sửa đúng câu đó rồi Chạy lại.'

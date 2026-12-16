@@ -12,13 +12,18 @@ import {
   probe,
 } from '../../media/mediaService.js'
 import { createOutput } from '../../services/outputService.js'
+import { maybeApplyWatermark } from '../../media/watermark.js'
 import { config } from '../../config.js'
 import { assertRunOwner } from '../../services/projectAdmission.js'
+import { buildCuesAss } from '../../lib/subtitleAss.js'
+import { renderTimeoutMs, STALL_TIMEOUT_MS } from '../../lib/renderBudget.js'
+import { resolveProjectSubtitleStyle } from '../../services/subtitleStyleService.js'
 import {
   tmpDirOf,
   ensureDir,
   resolveStorageKey,
   dimsForAspect,
+  parseParams,
   parseJsonSafe,
   round2,
   mapWithConcurrency,
@@ -111,21 +116,44 @@ export async function scriptRender(ctx) {
   setProgress(86)
 
   const params = parseJsonSafe(project.params, {}) || {}
-  const assRow = await query(
-    `SELECT storage_key FROM subtitles WHERE project_id = ? AND format = 'ass' ORDER BY created_date DESC LIMIT 1`,
+  // Rebuild the ASS here so a default style changed in "Cài đặt chung" after
+  // script.subtitle still shows up — cues live in the subtitles row.
+  const srtRow = await query(
+    `SELECT cues FROM subtitles WHERE project_id = ? AND format = 'srt' ORDER BY created_date DESC LIMIT 1`,
     [project.id]
   )
-  const assAbs = assRow[0] ? resolveStorageKey(assRow[0].storage_key) : null
-  const burnSubtitles = params.burnSubtitles !== false && Boolean(assAbs && fs.existsSync(assAbs))
+  const cues = Array.isArray(srtRow[0]?.cues) ? srtRow[0].cues : (parseJsonSafe(srtRow[0]?.cues, []) || [])
+  let assAbs = null
+  if (Array.isArray(cues) && cues.length) {
+    const style = await resolveProjectSubtitleStyle(project.id, parseParams(project.params))
+    assAbs = path.join(tmp, 'burn.ass')
+    fs.writeFileSync(assAbs, buildCuesAss(cues, { width, height, style, title: project.title }), 'utf8')
+  }
+  const burnSubtitles = params.burnSubtitles !== false && Boolean(assAbs)
 
   const outId = uuidv4()
   const outputsAbs = ensureDir(path.join(config.storageDir, 'outputs'))
   const finalPath = path.join(outputsAbs, `${outId}.mp4`)
   await assertRunOwner(project.id, runToken)
   if (burnSubtitles) {
-    await burnSubtitlesStyled(mixed, assAbs, finalPath)
+    await burnSubtitlesStyled(mixed, assAbs, finalPath, {
+      timeout: renderTimeoutMs(totalDuration),
+      stallTimeout: STALL_TIMEOUT_MS,
+      signal,
+      onProgress: (sec) => {
+        if (!(totalDuration > 0)) return
+        setProgress(86 + Math.min(12, Math.floor((Number(sec) / totalDuration) * 12)))
+      },
+    })
   } else {
     fs.copyFileSync(mixed, finalPath)
+  }
+
+  // Watermark (khi bật trong params.watermark) — trước probe/validate/output.
+  await assertRunOwner(project.id, runToken)
+  const watermarkedPath = path.join(outputsAbs, `${outId}.wm.mp4`)
+  if (await maybeApplyWatermark({ project, params, input: finalPath, output: watermarkedPath, signal })) {
+    fs.renameSync(watermarkedPath, finalPath)
   }
 
   const info = await probe(finalPath)

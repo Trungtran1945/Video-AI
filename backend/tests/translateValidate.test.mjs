@@ -20,5 +20,12 @@ assert(!empty.ok, 'empty translation blocked')
 const lang = validateTranslation('Hello world', 'Hello world', 'vi')
 assert(!lang.ok, 'untranslated copy blocked when target is vi')
 
+// Incident 2026-12-15 (project fcd4b766): câu số/mã không có gì để dịch —
+// bản dịch đúng là nguyên văn, gate phải cho qua để PATCH sửa tay lưu được.
+const frag = validateTranslation('A3', 'A3', 'vi')
+assert(frag.ok, `bare identifier fragment accepted (${(frag.errors || []).join(';')})`)
+const numFrag = validateTranslation('556', '556', 'vi')
+assert(numFrag.ok, `bare number fragment accepted (${(numFrag.errors || []).join(';')})`)
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`)
 process.exit(failures === 0 ? 0 : 1)

@@ -73,9 +73,10 @@ const eq = (a, b, m) => assert(JSON.stringify(a) === JSON.stringify(b), `${m} (g
   eq({ fontSize: layout1080.fontSize, marginL: layout1080.marginL, marginR: layout1080.marginR, cx: layout1080.cx, cy: layout1080.cy },
     { fontSize: 63, marginL: 144, marginR: 144, cx: 960, cy: 972 },
     '1080p scales font and box together')
-
-  assert(layout720.styleLine === 'Style: Dub,Arial,42,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,3,2,0,5,96,96,0,1',
-    `opaque box style line (got ${layout720.styleLine})`)
+  assert(layout720.styleLine === 'Style: Dub,Arial,42,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,3,9,0,5,96,96,0,1',
+    `background is an opaque box hugging the glyphs, not a filled layout slab (got ${layout720.styleLine})`)
+  assert(layout720.padding === 9, `padding scales with the font size (got ${layout720.padding})`)
+  assert(layout1080.padding === 14, `padding stays proportional at 1080p (got ${layout1080.padding})`)
 }
 
 // 4. buildAss consumes style, not mask regions, and escapes cue text.
@@ -85,13 +86,11 @@ const eq = (a, b, m) => assert(JSON.stringify(a) === JSON.stringify(b), `${m} (g
   const segs = [{ start_sec: 0.5, end_sec: 1.5, translation: 'xin {chào}' }]
   const file = buildAss(dir, segs, { ...DEFAULT_SUBTITLE_STYLE, fontColor: '#FF8000', backgroundColor: '#FFD400' }, { width: 1280, height: 720, title: 't' })
   const ass = fs.readFileSync(file, 'utf8')
-  assert(ass.includes('&H000080FF'), 'chosen text colour reaches ASS style')
   assert(ass.includes('Style: Dub,Arial,42,&H000080FF,&H000000FF,&H0000D4FF,&H0000D4FF,'),
-    'chosen background reaches OutlineColour (the opaque box fill)')
-  assert(/,3,2,0,5,96,96,0,1$/.test(ass.split('\n').find((l) => l.startsWith('Style: Dub')) || ''),
-    'opaque box BorderStyle 3 has a visible outline and no shadow')
+    'chosen text and background colours reach the ASS style')
   assert(ass.includes('Dialogue: 0,0:00:00.50,0:00:01.50,Dub,,96,96,0,,{\\pos(640,648)\\an5}xin (chào)'),
-    `dialogue has box margins, centre anchor and escaped text (got ${ass.split('\n').pop()})`)
+    'dialogue has box margins, centre anchor and escaped text')
+  assert(!/DubBox|\\p1/.test(ass), 'no full-box drawing layer remains')
   assert(!/mask|region|subPosition/i.test(ass), 'no mask/region vocabulary left in generated ASS')
 }
 

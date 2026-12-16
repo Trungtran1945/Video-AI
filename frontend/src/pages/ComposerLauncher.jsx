@@ -1,102 +1,127 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Loader2, Clapperboard, Sparkles, ArrowLeft, RefreshCw } from 'lucide-react';
+import { Loader2, Clapperboard, Link2, ArrowLeft } from 'lucide-react';
 import { projectsApi } from '@/api/projects';
+
+const VOICES = [
+  { id: 'vi-VN-NamMinhNeural', label: 'Giọng nam' },
+  { id: 'vi-VN-HoaiMyNeural', label: 'Giọng nữ' },
+];
 
 export default function ComposerLauncher() {
   const navigate = useNavigate();
+  const [url, setUrl] = useState('');
+  const [voiceId, setVoiceId] = useState(VOICES[0].id);
   const [error, setError] = useState(null);
-  const requestedRef = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
-    if (requestedRef.current) return;
-    requestedRef.current = true;
+  const onSubmit = async (e) => {
+    e.preventDefault();
+    const link = url.trim();
+    if (!/threads\.(net|com)\//i.test(link)) {
+      setError('Hãy dán link một bài viết Threads (threads.net hoặc threads.com).');
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+      const payload = {
+        mode: 'MEDIA_COMPOSER',
+        title: `Video Threads (${timeStr})`,
+        aspectRatio: '9:16',
+        copyrightAcknowledged: true,
+        params: {
+          threadsUrl: link,
+          template: 'threads-parkour',
+          voiceProvider: 'edge_tts',
+          voiceId,
+          width: 1080,
+          height: 1920,
+          resolution: '1080p',
+          fps: 30,
+          outputFormat: 'mp4',
+        },
+      };
+      const res = await projectsApi.create(payload);
+      const targetId = res?.id || res?.project?.id;
+      if (!targetId) throw new Error('Không nhận được ID dự án từ máy chủ');
+      navigate(`/projects/${targetId}`);
+    } catch (err) {
+      setError(err?.response?.data?.message || err.message || 'Lỗi khi tạo dự án');
+      setSubmitting(false);
+    }
+  };
 
-    let alive = true;
-    (async () => {
-      try {
-        const timeStr = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-        const payload = {
-          mode: 'MEDIA_COMPOSER',
-          title: `Dự án AI Media Composer mới (${timeStr})`,
-          aspectRatio: '16:9',
-          copyrightAcknowledged: true,
-          params: {
-            resolution: '1080p',
-            fps: 30,
-            outputFormat: 'mp4',
-            defaultBackground: '#0F1117',
-          },
-        };
-
-        const res = await projectsApi.create(payload);
-        if (!alive) return;
-        const targetId = res?.id || res?.project?.id;
-        if (targetId) {
-          navigate(`/projects/${targetId}`, { replace: true });
-        } else {
-          throw new Error('Không nhận được ID dự án từ máy chủ');
-        }
-      } catch (err) {
-        if (!alive) return;
-        console.error('Composer launcher error:', err);
-        setError(err?.response?.data?.message || err.message || 'Lỗi khi khởi tạo dự án');
-      }
-    })();
-
-    return () => {
-      alive = false;
-    };
-  }, [navigate]);
-
-  if (error) {
-    return (
-      <div className="fixed inset-0 flex flex-col items-center justify-center bg-background p-6 text-center select-none">
-        <div className="w-14 h-14 rounded-2xl bg-destructive/10 text-destructive flex items-center justify-center mb-4 border border-destructive/20 shadow-sm">
-          <Clapperboard className="w-7 h-7" />
+  return (
+    <div className="fixed inset-0 flex items-center justify-center bg-background p-4">
+      <form
+        onSubmit={onSubmit}
+        className="w-full max-w-lg rounded-3xl border border-border bg-card p-8 shadow-xl"
+      >
+        <div className="flex flex-col items-center text-center">
+          <div className="w-14 h-14 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary mb-4">
+            <Clapperboard className="w-7 h-7" />
+          </div>
+          <h1 className="text-lg font-bold text-foreground">AI Media Composer — Video Threads tự động</h1>
+          <p className="text-sm text-muted-foreground mt-2">
+            Dán link một bài viết Threads, hệ thống sẽ tự lấy bài và bình luận nổi bật,
+            đọc bằng giọng AI và xuất video dọc 9:16 trên nền parkour.
+          </p>
         </div>
-        <h2 className="text-lg font-bold text-foreground">Không thể mở AI Media Composer</h2>
-        <p className="text-sm text-muted-foreground mt-1 max-w-md">{error}</p>
+
+        <label htmlFor="threads-url" className="block text-sm font-medium text-foreground mt-6 mb-2">
+          Link bài viết Threads
+        </label>
+        <div className="relative">
+          <Link2 className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+          <input
+            id="threads-url"
+            type="url"
+            required
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://www.threads.net/t/…"
+            className="w-full rounded-xl border border-input bg-background py-2.5 pl-9 pr-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-primary/40"
+          />
+        </div>
+
+        <label htmlFor="composer-voice" className="block text-sm font-medium text-foreground mt-4 mb-2">
+          Giọng đọc
+        </label>
+        <select
+          id="composer-voice"
+          value={voiceId}
+          onChange={(e) => setVoiceId(e.target.value)}
+          className="w-full rounded-xl border border-input bg-background py-2.5 px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-primary/40"
+        >
+          {VOICES.map((v) => (
+            <option key={v.id} value={v.id}>{v.label}</option>
+          ))}
+        </select>
+
+        {error && (
+          <p role="alert" className="text-sm text-destructive mt-4">{error}</p>
+        )}
+
         <div className="flex items-center gap-3 mt-6">
           <button
             type="button"
             onClick={() => navigate('/projects')}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-border bg-background hover:bg-muted text-foreground text-xs font-semibold transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-border bg-background hover:bg-muted text-foreground text-sm font-semibold transition"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Về danh sách dự án</span>
+            <ArrowLeft className="w-4 h-4" /> Về danh sách
           </button>
           <button
-            type="button"
-            onClick={() => {
-              requestedRef.current = false;
-              window.location.reload();
-            }}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold transition cursor-pointer shadow-sm"
+            type="submit"
+            disabled={submitting}
+            className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-primary hover:bg-primary/90 disabled:opacity-60 text-white text-sm font-semibold transition"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Thử lại</span>
+            {submitting ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : null}
+            {submitting ? 'Đang tạo…' : 'Tạo video tự động'}
           </button>
         </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="fixed inset-0 flex flex-col items-center justify-center bg-background/95 backdrop-blur-xs select-none">
-      <div className="relative flex flex-col items-center">
-        <div className="w-16 h-16 rounded-3xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shadow-xl shadow-primary/5 mb-4 animate-pulse">
-          <Clapperboard className="w-8 h-8" />
-        </div>
-        <div className="flex items-center gap-2 text-foreground font-bold text-base tracking-tight">
-          <span>AI Media Composer</span>
-          <Sparkles className="w-4 h-4 text-primary animate-spin" />
-        </div>
-        <div className="flex items-center gap-2 text-xs text-muted-foreground mt-2">
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
-          <span>Đang mở không gian biên tập video...</span>
-        </div>
-      </div>
+      </form>
     </div>
   );
 }

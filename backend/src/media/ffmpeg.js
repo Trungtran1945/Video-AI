@@ -51,62 +51,104 @@ function resolveFromPath(name) {
 export const FFMPEG_BIN = resolveBin('FFMPEG_PATH', 'ffmpeg')
 export const FFPROBE_BIN = resolveBin('FFPROBE_PATH', 'ffprobe')
 
-function runBin(bin, args, { captureStdout = false, cwd, timeout = 0, signal } = {}) {
+const PROGRESS_RE = /time=(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/g
+
+// FFmpeg prints its encode progress ("time=00:12:34.56") on stderr. Parsing it
+// lets callers report real progress and lets the stall watchdog distinguish a
+// slow-but-healthy encode from a genuinely hung process.
+export function parseFfmpegProgressSec(text) {
+  let last = null
+  for (const m of String(text || '').matchAll(PROGRESS_RE)) {
+    last = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
+  }
+  return last
+}
+
+function runBin(bin, args, { captureStdout = false, cwd, timeout = 0, stallTimeout = 0, signal, onProgress } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, { cwd, windowsHide: true })
     let stdout = ''
     let stderr = ''
     let settled = false
     let timer = null
+    let stallTimer = null
+    let lastActivity = Date.now()
+    let lastProgressSec = null
+
+    const killChild = () => {
+      try { child.kill('SIGTERM') } catch (_) {}
+      setTimeout(() => { try { child.kill('SIGKILL') } catch (_) {} }, 5000)
+    }
+    const clearTimers = () => {
+      if (timer) { clearTimeout(timer); timer = null }
+      if (stallTimer) { clearInterval(stallTimer); stallTimer = null }
+    }
+    const fail = (err) => {
+      if (settled) return
+      settled = true
+      clearTimers()
+      reject(err)
+    }
 
     // AbortSignal support: kill process on cancel
     if (signal) {
       if (signal.aborted) {
-        try { child.kill('SIGTERM') } catch (_) {}
-        setTimeout(() => { try { child.kill('SIGKILL') } catch (_) {} }, 5000)
-        settled = true
-        if (timer) clearTimeout(timer)
-        return reject(new Error('Cancelled'))
+        killChild()
+        fail(new Error('Cancelled'))
+        return
       }
-      const onAbort = () => {
-        try { child.kill('SIGTERM') } catch (_) {}
-        setTimeout(() => { try { child.kill('SIGKILL') } catch (_) {} }, 5000)
-        if (!settled) {
-          settled = true
-          if (timer) clearTimeout(timer)
-          reject(new Error('Cancelled'))
-        }
-      }
-      signal.addEventListener('abort', onAbort, { once: true })
+      signal.addEventListener('abort', () => {
+        killChild()
+        fail(new Error('Cancelled'))
+      }, { once: true })
     }
 
     if (timeout > 0) {
       timer = setTimeout(() => {
         if (settled) return
-        settled = true
-        try { child.kill('SIGTERM') } catch (_) {}
-        setTimeout(() => { try { child.kill('SIGKILL') } catch (_) {} }, 5000)
-        reject(new Error(`"${bin}" bị timeout sau ${Math.round(timeout / 1000)}s – có thể FFmpeg đang treo.`))
+        killChild()
+        fail(new Error(`"${bin}" bị timeout sau ${Math.round(timeout / 1000)}s – có thể FFmpeg đang treo.`))
       }, timeout)
+    }
+
+    // Stall watchdog: no visible progress for stallTimeout means a hang, even
+    // if the absolute budget has not run out yet.
+    if (stallTimeout > 0) {
+      const tickMs = Math.min(5000, Math.max(1000, Math.round(stallTimeout / 4)))
+      stallTimer = setInterval(() => {
+        if (settled) return
+        if (Date.now() - lastActivity > stallTimeout) {
+          killChild()
+          const where = lastProgressSec == null
+            ? 'chưa có tiến triển nào'
+            : `dừng ở ${lastProgressSec.toFixed(1)}s video`
+          fail(new Error(`"${bin}" không có tiến triển trong ${Math.round(stallTimeout / 1000)}s (${where}) – FFmpeg có thể đã treo.`))
+        }
+      }, tickMs)
     }
 
     child.stdout.on('data', (d) => {
       if (captureStdout) stdout += d
     })
     child.stderr.on('data', (d) => {
+      lastActivity = Date.now()
       stderr += d
       if (stderr.length > 128 * 1024) stderr = stderr.slice(-64 * 1024)
+      if (onProgress) {
+        const sec = parseFfmpegProgressSec(stderr.slice(-8192))
+        if (sec !== null && sec !== lastProgressSec) {
+          lastProgressSec = sec
+          try { onProgress(sec) } catch (_) {}
+        }
+      }
     })
     child.on('error', (err) => {
-      if (settled) return
-      settled = true
-      if (timer) clearTimeout(timer)
-      reject(new Error(`Không chạy được "${bin}". Hãy cài FFmpeg hoặc đặt FFMPEG_PATH trong .env. Chi tiết: ${err.message}`))
+      fail(new Error(`Không chạy được "${bin}". Hãy cài FFmpeg hoặc đặt FFMPEG_PATH trong .env. Chi tiết: ${err.message}`))
     })
     child.on('close', (code) => {
       if (settled) return
       settled = true
-      if (timer) clearTimeout(timer)
+      clearTimers()
       if (code === 0) resolve({ stdout, stderr })
       else {
         // Ưu tiên dòng chứa "Error" để dễ chẩn đoán, thay vì chỉ lấy đuôi bị cắt ngắn.
@@ -172,6 +214,23 @@ export async function ffmpegAvailable() {
     return { ok: true, version: stdout.split('\n')[0].trim() }
   } catch (err) {
     return { ok: false, error: err.message }
+  }
+}
+
+// `ffmpeg -encoders` LISTING is not proof an encoder works: a build compiled
+// with --enable-nvenc advertises h264_nvenc on machines with no compatible GPU
+// or driver, and the listing goes to stdout (reading stderr always returned
+// false). Probe by actually encoding one frame.
+export async function probeEncoder(name, { timeout = 15_000 } = {}) {
+  try {
+    await runBin(FFMPEG_BIN, [
+      '-hide_banner', '-loglevel', 'error',
+      '-f', 'lavfi', '-i', 'nullsrc=s=256x144:r=1',
+      '-frames:v', '1', '-c:v', name, '-f', 'null', '-',
+    ], { timeout })
+    return true
+  } catch (_) {
+    return false
   }
 }
 

@@ -7,19 +7,26 @@ import {
   concatClips,
   buildVoiceTrack,
   mixAudio,
+  burnSubtitlesStyled,
   addSubtitles,
   makeThumbnail,
   probe,
 } from '../../media/mediaService.js'
 import { TRANSITION_DURATION } from '../alignService.js'
 import { createOutput } from '../../services/outputService.js'
+import { maybeApplyWatermark } from '../../media/watermark.js'
 import { config } from '../../config.js'
 import { assertRunOwner } from '../../services/projectAdmission.js'
+import { buildCuesAss } from '../../lib/subtitleAss.js'
+import { renderTimeoutMs, STALL_TIMEOUT_MS } from '../../lib/renderBudget.js'
+import { resolveProjectSubtitleStyle } from '../../services/subtitleStyleService.js'
 // Checks run ownership via isProjectRunOwned (inside assertRunOwner)
 import {
   tmpDirOf,
   ensureDir,
   resolveStorageKey,
+  parseParams,
+  parseJsonSafe,
   stageSourceMedia,
   round2,
   mapWithConcurrency,
@@ -42,10 +49,11 @@ export async function summaryRender(ctx) {
   const sceneIds = new Set(scenes.map((s) => s.id))
 
   const subtitles = await query(
-    `SELECT storage_key FROM subtitles WHERE project_id = ? ORDER BY created_date DESC`,
+    `SELECT format, storage_key, cues FROM subtitles WHERE project_id = ? ORDER BY created_date DESC`,
     [project.id]
   )
-  const srtAbs = subtitles[0] ? resolveStorageKey(subtitles[0].storage_key) : null
+  const srtRow = subtitles.find((s) => String(s.format || '').toLowerCase() === 'srt') || null
+  const srtAbs = srtRow ? resolveStorageKey(srtRow.storage_key) : null
 
   const tmp = ensureDir(tmpDirOf(project.id))
   const mezDir = ensureDir(path.join(tmp, 'mez'))
@@ -111,10 +119,42 @@ export async function summaryRender(ctx) {
   const outputsAbs = ensureDir(path.join(config.storageDir, 'outputs'))
   const finalPath = path.join(outputsAbs, `${outId}.mp4`)
   await assertRunOwner(project.id, runToken)
-  if (srtAbs && fs.existsSync(srtAbs)) {
+  // Style is resolved at render time, not subtitle time: changing the default
+  // in "Cài đặt chung" and re-running must repaint existing projects too.
+  let subtitleBurned = false
+  const cues = Array.isArray(srtRow?.cues) ? srtRow.cues : (parseJsonSafe(srtRow?.cues, []) || [])
+  if (Array.isArray(cues) && cues.length) {
+    const style = await resolveProjectSubtitleStyle(project.id, parseParams(project.params))
+    // Use the actual rendered frame size: SUMMARY can carry a vertical source
+    // even when the project aspect is 16:9, and ASS PlayRes must match it.
+    const mixedInfo = await probe(mixed)
+    const width = mixedInfo.width || 1920
+    const height = mixedInfo.height || 1080
+    const assPath = path.join(tmp, 'burn.ass')
+    fs.writeFileSync(assPath, buildCuesAss(cues, { width, height, style, title: project.title }), 'utf8')
+    await burnSubtitlesStyled(mixed, assPath, finalPath, {
+      timeout: renderTimeoutMs(totalDuration),
+      stallTimeout: STALL_TIMEOUT_MS,
+      signal,
+      onProgress: (sec) => {
+        if (!(totalDuration > 0)) return
+        setProgress(85 + Math.min(13, Math.floor((Number(sec) / totalDuration) * 13)))
+      },
+    })
+    subtitleBurned = true
+  } else if (srtAbs && fs.existsSync(srtAbs)) {
+    // Legacy rows without stored cues: burn the SRT with libass defaults.
     await addSubtitles(mixed, srtAbs, finalPath)
+    subtitleBurned = true
   } else {
     fs.copyFileSync(mixed, finalPath)
+  }
+
+  // Watermark (khi bật trong params.watermark) — trước probe/thumbnail/output.
+  await assertRunOwner(project.id, runToken)
+  const watermarkedPath = path.join(outputsAbs, `${outId}.wm.mp4`)
+  if (await maybeApplyWatermark({ project, params: parseParams(project.params), input: finalPath, output: watermarkedPath, signal })) {
+    fs.renameSync(watermarkedPath, finalPath)
   }
 
   const info = await probe(finalPath)
@@ -156,7 +196,7 @@ export async function summaryRender(ctx) {
     outputId: outId,
     outputKey: `outputs/${outId}.mp4`,
     durationSec: round2(info.durationSec),
-    subtitleBurned: Boolean(srtAbs && fs.existsSync(srtAbs)),
+    subtitleBurned,
   }
 }
 
