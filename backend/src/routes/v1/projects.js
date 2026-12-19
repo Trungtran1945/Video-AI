@@ -1315,7 +1315,7 @@ router.post('/:id/regenerate', requireProjectOwner, async (req, res) => {
 
 // PATCH /api/v1/projects/:id/dubbing — đổi model/giọng TTS hoặc bật/tắt lồng tiếng
 // cho dub.ttsAlign sau khi project đã tạo (AC-D01..AC-D05).
-const VALID_VOICE_PROVIDERS = new Set(['voicestudio', 'edge_tts', 'google_cloud_tts', 'google_tts', 'azure_speech'])
+const VALID_VOICE_PROVIDERS = new Set(['voicestudio', 'vieneu', 'edge_tts', 'google_cloud_tts', 'google_tts', 'azure_speech'])
 router.patch('/:id/dubbing', requireProjectOwner, async (req, res) => {
   try {
     const project = req.project

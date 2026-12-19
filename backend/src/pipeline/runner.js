@@ -851,7 +851,10 @@ function withTimeout(promise, ms, label = 'Stage', stageAc = null) {
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(() => {
       try { stageAc?.abort() } catch (_) {}
-      reject(new Error(`${label} bị timeout sau ${Math.round(ms / 1000)}s – có thể FFmpeg đang treo.`))
+      const err = new Error(`${label} bị timeout sau ${Math.round(ms / 1000)}s – stage chưa hoàn tất (provider chậm/treo hoặc FFmpeg treo).`)
+      err.code = 'STAGE_TIMEOUT'
+      err.retryable = false
+      reject(err)
     }, ms)
   })
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
@@ -873,6 +876,9 @@ const STAGE_TIMEOUTS = {
   'script.analyze': 20 * 60 * 1000,
   'summary.align': 15 * 60 * 1000,
   'dub.ttsAlign': 15 * 60 * 1000,
+  // Video dài 30-40 phút (~400 segment) cần nhiều lượt LLM; 15 phút cũ quá thấp
+  // và từng làm stage bị timeout oan. Quota/provider-down giờ fail-fast riêng.
+  'dub.translate': 30 * 60 * 1000,
   'composer.fetch': 10 * 60 * 1000,
   'composer.tts': 30 * 60 * 1000,
 }
@@ -1084,6 +1090,11 @@ export async function executeStage(project, job, settings, setProgress, results,
     return true
   } catch (err) {
     if (err?.code === 'RUN_ABORTED') return false
+    // Stage timeout: retrying the same slow/hung stage would double the wait.
+    if (err?.code === 'STAGE_TIMEOUT') {
+      await failJob(job, projectId, err.message, runToken)
+      return false
+    }
     // Validation fail fast trước mọi xử lý retry: lỗi dữ liệu không tự khỏi
     // theo thời gian, retry cùng input chỉ spam log (từng lặp 5x BLOCK_RENDER).
     if (isValidationError(err)) {

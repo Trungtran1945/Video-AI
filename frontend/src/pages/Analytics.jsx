@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { projectsApi } from '@/api/projects';
-import { analyticsApi, logsApi, queueApi } from '@/api/extra';
+import { analyticsApi, queueApi } from '@/api/extra';
 import Layout from '@/components/Layout';
 import PageHeader from '@/components/PageHeader';
 import StatCard from '@/components/StatCard';
@@ -8,9 +8,7 @@ import Loading from '@/components/Loading';
 import { motion } from 'framer-motion';
 import { BarChart3, Video, CheckCircle, XCircle, TrendingUp, Layers, Clock, Clapperboard, Languages } from 'lucide-react';
 import ErrorState from '@/components/ErrorState';
-import { isCompletedStatus, normalizeStatus } from '@/lib/constants';
-
-const isOkLog = (s) => normalizeStatus(s) === 'completed' || s === 'success' || s === 'ok';
+import { isCompletedStatus } from '@/lib/constants';
 
 export default function Analytics() {
   const [loading, setLoading] = useState(true);
@@ -18,21 +16,18 @@ export default function Analytics() {
   const [analytics, setAnalytics] = useState(null);
   const [projects, setProjects] = useState([]);
   const [jobs, setJobs] = useState([]);
-  const [logs, setLogs] = useState([]);
 
   useEffect(() => {
     (async () => {
       try {
-        const [a, p, j, l] = await Promise.all([
+        const [a, p, j] = await Promise.all([
           analyticsApi.get().catch(() => null),
           projectsApi.list(),
           queueApi.list().catch(() => []),
-          logsApi.list(100).catch(() => []),
         ]);
         setAnalytics(a);
         setProjects(p || []);
         setJobs(j || []);
-        setLogs(l || []);
       } catch (e) {
         setLoadError(e);
       } finally {
@@ -50,20 +45,9 @@ export default function Analytics() {
   const successRate = totalProjects > 0 ? Math.round((completed / totalProjects) * 100) : 0;
   // D6: BE không trả minutesTranslated → null (hiển thị '—'), tránh "0p" gây hiểu nhầm.
   const minutesTranslated = analytics?.minutesTranslated ?? null;
-  const totalTokens = logs.reduce((s, l) => s + ((l.tokens_in || 0) + (l.tokens_out || 0)), 0);
 
-  // Provider usage: prefer backend analytics.byProvider
-  const providerList = analytics?.byProvider && analytics.byProvider.length > 0
-    ? analytics.byProvider
-    : Object.entries(
-        logs.reduce((acc, l) => {
-          if (!acc[l.provider]) acc[l.provider] = { calls: 0, costUsd: 0, successCalls: 0 };
-          acc[l.provider].calls++;
-          if (isOkLog(l.status)) acc[l.provider].successCalls++;
-          acc[l.provider].costUsd += Number(l.cost_usd) || 0;
-          return acc;
-        }, {})
-      ).map(([provider, data]) => ({ provider, ...data }));
+  // Provider usage comes from the backend analytics aggregate.
+  const providerList = analytics?.byProvider || [];
 
   const topProviders = [...providerList].sort((a, b) => (b.calls || 0) - (a.calls || 0)).slice(0, 6);
   const maxCount = topProviders.length > 0 ? Math.max(...topProviders.map(p => p.calls || 0), 1) : 1;
@@ -107,12 +91,11 @@ export default function Analytics() {
           subtitle="Thống kê lưu lượng sử dụng, tần suất tạo và chi phí nhà cung cấp"
         />
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard icon={Video} label="Tổng dự án" value={totalProjects} color="blue" delay={0} />
           <StatCard icon={Layers} label="Đã hoàn thành" value={completed} color="purple" delay={0.04} />
           <StatCard icon={Clock} label="Thời lượng dịch" value={minutesTranslated == null ? '—' : `${minutesTranslated}p`} color="orange" delay={0.08} />
           <StatCard icon={CheckCircle} label="Tỷ lệ thành công" value={`${successRate}%`} color="green" delay={0.12} />
-          <StatCard icon={TrendingUp} label="Tokens AI đã dùng" value={totalTokens.toLocaleString()} color="cyan" delay={0.16} />
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

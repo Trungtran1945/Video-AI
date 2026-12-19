@@ -39,7 +39,7 @@ async function verifyUiRoutes() {
   const routes = [
     { url: 'http://localhost:5173/dashboard', name: 'Dashboard' },
     { url: 'http://localhost:5173/projects', name: 'Projects' },
-    { url: 'http://localhost:5173/projects/new', name: 'CreateProject' },
+    { url: 'http://localhost:5173/projects/new/translate-dub', name: 'CreateDubProject' },
     { url: 'http://localhost:5173/composer', name: 'Composer' },
     { url: 'http://localhost:5173/outputs', name: 'Outputs' },
     { url: 'http://localhost:5173/settings', name: 'Settings' },
@@ -53,18 +53,18 @@ async function verifyUiRoutes() {
     const title = await page.title();
     console.log(`  -> ${r.name} loaded. URL: ${page.url()}, Title: "${title}"`);
 
-    if (r.name === 'CreateProject') {
+    if (r.name === 'CreateDubProject') {
       const content = await page.content();
-      const hasComposer = content.includes('AI Media Composer');
       const hasTranslate = content.includes('Dịch thuật') && content.includes('lồng tiếng');
-      const hasScript = content.includes('SCRIPT_TO_VIDEO') || content.includes('Tạo video từ kịch bản');
-      console.log(`  -> CreateProject Check: hasComposer=${hasComposer}, hasTranslate=${hasTranslate}, hasScript=${hasScript}`);
+      const hasSinglePage = content.includes('Tổng kết') && content.includes('Bắt đầu tạo');
+      const hasWizardNext = content.includes('Tiếp tục');
+      console.log(`  -> CreateDubProject Check: hasTranslate=${hasTranslate}, hasSinglePage=${hasSinglePage}, hasWizardNext=${hasWizardNext}`);
 
-      await page.screenshot({ path: 'screenshot_createproject_verified.png' });
-      console.log('  -> Saved screenshot to screenshot_createproject_verified.png');
+      await page.screenshot({ path: 'screenshot_createdub_verified.png' });
+      console.log('  -> Saved screenshot to screenshot_createdub_verified.png');
 
-      if (!hasComposer || !hasTranslate || hasScript) {
-        throw new Error('CreateProject mode cards assertion failed: expected 2 modes, got invalid cards');
+      if (!hasTranslate || !hasSinglePage || hasWizardNext) {
+        throw new Error('CreateDubProject single-page assertion failed: expected all sections without a next button');
       }
     }
   }

@@ -5,14 +5,15 @@ import { useAuth } from '@/lib/AuthContext';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import QuotaBanner from '@/components/QuotaBanner';
 import {
-  LayoutDashboard, FolderPlus, FolderKanban, ListOrdered, Film,
-  Settings, KeyRound, ScrollText, BarChart3, ShieldCheck,
-  LogOut, Menu, Cpu, X, User, Clapperboard
+  LayoutDashboard, FolderKanban, ListOrdered, Film,
+  Settings, KeyRound, BarChart3, ShieldCheck,
+  LogOut, Menu, Cpu, X, User, Clapperboard, Languages
 } from 'lucide-react';
 
 const navItems = [
   { label: 'Bảng điều khiển', path: '/dashboard', icon: LayoutDashboard },
-  { label: 'Tạo dự án mới', path: '/projects/new', icon: FolderPlus },
+  { label: 'Edit Threads Video', path: '/composer', icon: Clapperboard },
+  { label: 'Dịch thuật & lồng tiếng', path: '/projects/new/translate-dub', icon: Languages },
   { label: 'Danh sách dự án', path: '/projects', icon: FolderKanban },
   { label: 'Hàng đợi xử lý', path: '/queue', icon: ListOrdered },
   { label: 'Đầu ra video', path: '/outputs', icon: Film },
@@ -23,16 +24,13 @@ const settingsItems = [
   { label: 'Cài đặt chung', path: '/settings', icon: Settings },
   { label: 'Nhà cung cấp AI', path: '/settings/providers', icon: Cpu },
   { label: 'Quản lý khóa API', path: '/settings/api-keys', icon: KeyRound },
-  { label: 'Nhật ký hệ thống', path: '/logs', icon: ScrollText },
 ];
 
 const adminItems = [
   { label: 'Quản trị hệ thống', path: '/admin', icon: ShieldCheck },
 ];
 
-// Composer vẫn giữ route + breadcrumb (mở từ wizard tạo dự án), nhưng không còn nút riêng trên sidebar.
-const composerRoute = { label: 'Media Composer', path: '/composer', icon: Clapperboard };
-const allRoutes = [...navItems, composerRoute, ...settingsItems, ...adminItems];
+const allRoutes = [...navItems, ...settingsItems, ...adminItems];
 
 export default function Layout({ children }) {
   const location = useLocation();

@@ -1,7 +1,20 @@
 import OptionCard from './OptionCard';
+import VoicePreviewButton from '@/components/VoicePreviewButton';
 import { VOICE_PROVIDER_LABELS } from '@/lib/constants';
 
+// VieNeu-TTS v3 Turbo: 25 giọng preset (10 giọng editors' picks trước), mặc định "Hải Đăng".
+const VIENEU_VOICE_NAMES = [
+  'Hải Đăng', 'Adam bựa', 'Trúc Ly', 'Thiện Minh', 'Mai Anh', 'Thùy Dung', 'Thiền Tâm Đức',
+  'Ngọc Huyền', 'Quang Sơn', 'Ngọc Trân',
+  'Minh Đức', 'Phạm Tuyên', 'Xuân Vĩnh', 'Thanh Bình', 'Ngọc Linh', 'Đoan Trang', 'Quỳnh Anh', 'Quốc Tuấn',
+  'Adam', 'Thái Sơn', 'Thục Đoan', 'Minh Triết', 'Mỹ Duyên', 'Đức Trí', 'Kim Thanh',
+];
+
 export const SAMPLE_VOICES = {
+  vieneu: VIENEU_VOICE_NAMES.map((name) => ({
+    id: name,
+    label: name === 'Hải Đăng' ? 'Hải Đăng (mặc định)' : name,
+  })),
   voicestudio: [
     { id: 'default', label: 'Default (Chuẩn)' },
     { id: 'alloy', label: 'Alloy (Cân bằng)' },
@@ -49,13 +62,19 @@ export default function VoiceStep({ form, update, optional }) {
           {form.voiceProvider === 'voicestudio' && (
             <span className="text-[11px] text-muted-foreground font-mono">VoiceStudio: http://localhost:3900</span>
           )}
+          {form.voiceProvider === 'vieneu' && (
+            <span className="text-[11px] text-muted-foreground font-mono">VieNeu-TTS: http://localhost:8000</span>
+          )}
         </div>
-        <input
-          value={form.voiceName}
-          onChange={(e) => update('voiceName', e.target.value)}
-          placeholder={form.voiceProvider === 'voicestudio' ? 'VD: default, alloy, echo, onyx...' : 'VD: vi-VN-Wavenet-A...'}
-          className="w-full px-3.5 py-2 rounded-lg bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-        />
+        <div className="flex items-center gap-2">
+          <input
+            value={form.voiceName}
+            onChange={(e) => update('voiceName', e.target.value)}
+            placeholder={form.voiceProvider === 'voicestudio' ? 'VD: default, alloy, echo, onyx...' : form.voiceProvider === 'vieneu' ? 'VD: Hải Đăng, Mai Anh, Trúc Ly...' : 'VD: vi-VN-Wavenet-A...'}
+            className="flex-1 px-3.5 py-2 rounded-lg bg-background border border-input text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+          />
+          <VoicePreviewButton provider={form.voiceProvider} voiceId={form.voiceName} />
+        </div>
 
         {currentSamples.length > 0 && (
           <div className="mt-2.5">

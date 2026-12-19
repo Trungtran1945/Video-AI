@@ -6,7 +6,7 @@ import { updateGenerationJobOwned, isProjectRunOwned } from '../../services/proj
 import { applyGeneratedTranslations, sanitizeTranscriptOverlaps, TranscriptRevisionConflict } from '../../services/transcriptMutationService.js'
 import { getProvider, listProvidersForCapability } from '../../providers/registry.js'
 import { callProvider } from '../../lib/callProvider.js'
-import { withProviderFailover } from '../../lib/providerFailover.js'
+import { withProviderFailover, classifyAggregateFailover } from '../../lib/providerFailover.js'
 import { classifyProviderError, ERROR_KINDS, ERROR_CODES } from '../../lib/providerErrors.js'
 import { mapWithConcurrency } from '../../lib/asyncPool.js'
 import { projectDir, extractJsonBlock, parseParams, sleepMs } from '../context.js'
@@ -20,6 +20,48 @@ import { runDeterministicQa, runAiQa, blockingRenderIndexes } from '../translate
 // đổi logic dịch để cache cũ không reuse nhầm.
 export { TRANSLATION_VERSION }
 
+// Khi provider gục hẳn (quota/auth/config), ném đúng lỗi gốc thay vì
+// TRANSLATE_NEEDS_REVIEW hoặc để stage chạy tới timeout. Runner sẽ nhận diện
+// err.code/errorCode để báo hết quota hoặc park retry đúng cách.
+function throwProviderDown(error, unresolved = []) {
+  const base = error || Object.assign(new Error('NO_PROVIDER_AVAILABLE: LLM provider không khả dụng'), { code: 'NO_PROVIDER_AVAILABLE' })
+  const list = Array.isArray(unresolved) ? unresolved : []
+  const suffix = list.length
+    ? ` [còn ${list.length} segment chưa dịch: ${list.slice(0, 10).join(',')}${list.length > 10 ? '…' : ''}]`
+    : ''
+  const err = new Error(`${String(base.message || 'LLM provider không khả dụng')}${suffix}`)
+  err.code = base.code || 'NO_PROVIDER_AVAILABLE'
+  err.errorCode = base.aggregate === 'ALL_QUOTA'
+    ? ERROR_CODES.PROVIDER_QUOTA_EXCEEDED
+    : (base.errorCode || null)
+  err.aggregate = base.aggregate
+  err.details = base.details
+  err.retryable = base.retryable === true
+  throw err
+}
+
+// AI QA (LLM judge) là lớp kiểm tra phụ tốn thêm ~20 lượt gọi/video dài.
+// Mặc định TẮT: deterministic QA + cổng ngữ nghĩa cứng vẫn chặn lỗi thật.
+// Bật lại bằng params.enableAiQa=true hoặc env TRANSLATE_AI_QA=true.
+export function resolveAiQaEnabled(params = {}, env = process.env) {
+  if (params && params.enableAiQa !== undefined) {
+    return params.enableAiQa === true || params.enableAiQa === 'true' || params.enableAiQa === 1
+  }
+  const v = String(env.TRANSLATE_AI_QA || '').trim().toLowerCase()
+  return v === 'true' || v === '1'
+}
+
+// Dịch một lượt thẳng ra văn phong (bỏ lượt restyle) khi bật cờ: chỉ áp dụng
+// khi có style preset; câu nào fail gate vẫn quay về đường cũ ở caller.
+// Mặc định TẮT cho tới khi cổng kiểm chứng A/B đạt.
+export function resolveOnePassStyled(params = {}, env = process.env) {
+  if (params && params.onePassStyled !== undefined) {
+    return params.onePassStyled === true || params.onePassStyled === 'true' || params.onePassStyled === 1
+  }
+  const v = String(env.TRANSLATE_ONE_PASS_STYLE || '').trim().toLowerCase()
+  return v === 'true' || v === '1'
+}
+
 // Provider-wide failure (auth/quota/model/config) mới đáng tắt toàn stage.
 // INVALID_RESPONSE từ MỘT batch (JSON hỏng, model trả sai format) là lỗi nội
 // dung — 3 vòng fallback đã cứu các dòng còn thiếu; nếu coi nó là provider
@@ -27,6 +69,22 @@ export { TRANSLATION_VERSION }
 // 2026-12-15: 4 câu không được repair dù chỉ 1 batch lỗi).
 export function isProviderWideFailure(err) {
   try {
+    // Aggregate NO_PROVIDER_AVAILABLE: message chỉ có mã dạng PROVIDER_QUOTA_EXCEEDED
+    // (gạch dưới) nên classifyProviderError không nhận ra quota. Phân loại theo
+    // aggregate/details do withProviderFailover gắn vào là nguồn sự thật.
+    if (err?.code === 'NO_PROVIDER_AVAILABLE') {
+      const attempted = Array.isArray(err?.details?.attempted) ? err.details.attempted : []
+      const aggregate = err?.aggregate || (attempted.length ? classifyAggregateFailover(attempted) : null)
+      if (aggregate) return aggregate !== 'ALL_TRANSIENT'
+      // Không có aggregate: errorCode đại diện không phải lỗi tạm thời → dừng.
+      const code = err?.errorCode
+      return Boolean(code) && ![
+        ERROR_CODES.PROVIDER_RATE_LIMITED,
+        ERROR_CODES.PROVIDER_TIMEOUT,
+        ERROR_CODES.PROVIDER_UNAVAILABLE,
+        ERROR_CODES.PROVIDER_NETWORK_ERROR,
+      ].includes(code)
+    }
     const cls = classifyProviderError(err)
     if (cls.code === ERROR_CODES.PROVIDER_QUOTA_EXCEEDED) return true
     return cls.kind === ERROR_KINDS.CONFIGURATION || cls.kind === ERROR_KINDS.PERMANENT
@@ -35,19 +93,19 @@ export function isProviderWideFailure(err) {
   }
 }
 
-// Wider context window for free tier = fewer LLM calls (docs/11 §3.1)
-function getContextWindowSec(project) {
-  let tier = 'free'
-  try { tier = JSON.parse(project.params || '{}').tier || 'free' } catch (_) {}
-  return tier === 'free' ? 45 : 30
-}
-
 // TransFlow-inspired LLM batching caps: one LLM call carries at most 30 lines
 // or ~2500 chars so long windows never truncate mid-JSON (fewer silent drops).
+// Env-tunable (LLM_BATCH_MAX_LINES / LLM_BATCH_MAX_CHARS) with hard clamps so
+// operators can enlarge batches deliberately; defaults stay 30 / 2500.
 // Concurrency 2 bounds provider pressure; CONTEXT_LINES = 3 prior lines travel
 // as context-only (never translated) for pronoun/register consistency.
-export const LLM_BATCH_MAX_LINES = 30
-export const LLM_BATCH_MAX_CHARS = 2500
+function envCappedInt(name, fallback, max) {
+  const v = Number.parseInt(String(process.env[name] || ''), 10)
+  if (!Number.isFinite(v) || v <= 0) return fallback
+  return Math.min(max, v)
+}
+export const LLM_BATCH_MAX_LINES = envCappedInt('LLM_BATCH_MAX_LINES', 30, 60)
+export const LLM_BATCH_MAX_CHARS = envCappedInt('LLM_BATCH_MAX_CHARS', 2500, 8000)
 export const LLM_BATCH_CONCURRENCY = 2
 // Restyle groups are independent: run them in parallel (bounded) instead of
 // waiting for each group before starting the next one.
@@ -153,6 +211,9 @@ export async function dubTranslate(ctx) {
   // Check abort signal
   if (signal?.aborted) throw new Error('Cancelled')
 
+  const aiQaEnabled = resolveAiQaEnabled(params)
+  const onePassStyled = resolveOnePassStyled(params)
+
   const currentProject = await queryOne('SELECT transcript_version FROM projects WHERE id = ?', [project.id])
   let transcriptVersion = Number(currentProject?.transcript_version ?? project.transcript_version ?? 0)
 
@@ -214,6 +275,7 @@ export async function dubTranslate(ctx) {
       presetSlug: params.stylePreset || null,
       targetLanguage: params.targetLanguage || 'vi',
       method: 'cached',
+      aiQaEnabled,
     }
   }
 
@@ -239,6 +301,7 @@ export async function dubTranslate(ctx) {
   let llm = null
   let llmCandidates = []
   let providerDown = false
+  let providerDownError = null
   try {
     llmCandidates = await listProvidersForCapability(project.user_id, 'llm')
   } catch (_) {
@@ -286,15 +349,25 @@ export async function dubTranslate(ctx) {
   const isManualTranslation = (s) => s.is_translation_manually_edited && s.translation && String(s.translation).trim()
   const segmentsToTranslate = pool.filter((s) => s.text && s.text.trim() && !isManualTranslation(s))
   let usedLlmDirect = false
+  const styledDirect = new Set()
 
   if (llm && !providerDown && segmentsToTranslate.length) {
+    const stylePromptForDirect = (onePassStyled && hasStyle && preset?.system_prompt)
+      ? String(preset.system_prompt).slice(0, 4000)
+      : null
     const directRes = await translateMissingWithLlm(llm, segmentsToTranslate, {
       system, targetLanguage, sourceLanguage, glossary,
       job, projectId: project.id, userId: project.user_id,
-      allSegments: pool, signal,
+      allSegments: pool, signal, stylePrompt: stylePromptForDirect,
     })
     const directMap = directRes?.translations instanceof Map ? directRes.translations : (directRes instanceof Map ? directRes : new Map())
-    if (directRes?.providerDown) providerDown = true
+    if (directRes?.providerDown) {
+      providerDown = true
+      providerDownError = directRes.providerError || providerDownError
+    }
+    if (stylePromptForDirect && Array.isArray(directRes?.styledIndexes)) {
+      for (const idx of directRes.styledIndexes) styledDirect.add(idx)
+    }
     for (const [idx, txt] of directMap) {
       gtResults.set(idx, txt)
       usedLlmDirect = true
@@ -380,7 +453,10 @@ export async function dubTranslate(ctx) {
     }
   }
 
-  if (!gtResults.size) throw new Error('LLM không trả về bản dịch hợp lệ nào (kèm Google Translate fallback cũng thất bại)')
+  if (!gtResults.size) {
+    if (providerDown && providerDownError) throwProviderDown(providerDownError, segmentsToTranslate.map((s) => s.index_num))
+    throw new Error('LLM không trả về bản dịch hợp lệ nào (kèm Google Translate fallback cũng thất bại)')
+  }
 
   // BƯỚC 2: LLM restyle (chỉ khi có style preset VÀ có LLM)
   const translations = new Map() // segment id → bản dịch cuối cùng
@@ -397,7 +473,10 @@ export async function dubTranslate(ctx) {
     // KHÔNG fail cả stage vì style. Nhưng mọi segment required đều phải có
     // translation hợp lệ — còn unresolved thì stage FAILED (không defer cho render).
     const restyleSystem = buildRestyleSystemPrompt(preset, targetLanguage)
-    const groups = groupByWindow(pool, getContextWindowSec(project))
+    // Restyle groups: dùng chung line/char caps với translate (30 dòng / 2500
+    // ký tự) thay vì cửa sổ 45s — cùng 393 segment chỉ còn ~14 group thay vì ~45,
+    // giảm hẳn số lượt gọi LLM mà prompt vẫn nhỏ và đúng thứ tự transcript.
+    const groups = splitLlmBatches(pool, Number.POSITIVE_INFINITY)
     let unresolved = []
     let qaIssues = []
     const styledAll = new Map() // index_num → styled text (mọi group, cho quarantine details)
@@ -406,23 +485,39 @@ export async function dubTranslate(ctx) {
       // Bỏ segment sửa tay khỏi group dịch (giữ nguyên DB) — group rỗng thì qua.
       const group = rawGroup.filter((s) => !isManualTranslation(s))
       if (!group.length) return
+      // One-pass: câu đã dịch thẳng theo văn phong (và qua cổng) không restyle lại.
+      const pending = group.filter((s) => !styledDirect.has(s.index_num))
       const groupTranslations = []
-      for (const seg of group) {
+      for (const seg of pending) {
         const gtText = gtResults.get(seg.index_num)
         if (gtText) {
           groupTranslations.push({ index: seg.index_num, original: seg.text, translation: gtText })
         }
       }
+      let restyledGroup = new Map()
       if (!groupTranslations.length) {
-        for (const seg of group) {
+        for (const seg of pending) {
           if (seg.text && seg.text.trim()) unresolved.push(seg.index_num)
         }
+        // Vẫn chốt các câu styled-direct trong group (nếu có) rồi mới qua group khác.
+        for (const seg of group) {
+          const directStyledText = styledDirect.has(seg.index_num) ? gtResults.get(seg.index_num) : null
+          if (directStyledText) {
+            generatedUpdates.push({ id: seg.id, translation: directStyledText })
+            translations.set(seg.id, directStyledText)
+          }
+        }
+        completedGroups += 1
+        setProgress(45 + Math.round((completedGroups / groups.length) * 45))
         return
       }
 
-      const { map: restyledGroup, fallback, providerError: restyleProviderError } = await restyleWithFallback(
+      const restyleOut = await restyleWithFallback(
         llm, restyleSystem, groupTranslations, preset, job, project.id, project.user_id, signal
       )
+      restyledGroup = restyleOut.map
+      const fallback = restyleOut.fallback
+      const restyleProviderError = restyleOut.providerError
       if (fallback) styleFallback = true
       // Fast-fail: quota/auth/config/permanent failure on this group means
       // every later group will hit the same dead provider — stop restyle and
@@ -431,20 +526,34 @@ export async function dubTranslate(ctx) {
         const cls = classifyProviderError(restyleProviderError)
         if (isProviderWideFailure(restyleProviderError)) {
           providerDown = true
+          providerDownError = restyleProviderError
           console.warn(`[dubTranslate] restyle provider down (${cls.code}) — skipping remaining groups`)
         }
       }
       for (const [idx, txt] of restyledGroup) if (!styledAll.has(idx)) styledAll.set(idx, txt)
-      if (providerDown) return
+      if (providerDown) {
+        // Chốt câu styled-direct (đã validate ở lượt dịch) trước khi dừng group.
+        for (const seg of group) {
+          const directStyledText = styledDirect.has(seg.index_num) ? gtResults.get(seg.index_num) : null
+          if (directStyledText) {
+            generatedUpdates.push({ id: seg.id, translation: directStyledText })
+            translations.set(seg.id, directStyledText)
+          }
+        }
+        return
+      }
 
       for (const seg of group) {
 
-        const final = resolveFinalTranslation({
-          source: seg.text,
-          base: gtResults.get(seg.index_num),
-          styled: restyledGroup.get(seg.index_num),
-          targetLanguage,
-        })
+        const directStyledText = styledDirect.has(seg.index_num) ? gtResults.get(seg.index_num) : null
+        const final = directStyledText
+          ? { text: directStyledText, via: 'styled' }
+          : resolveFinalTranslation({
+              source: seg.text,
+              base: gtResults.get(seg.index_num),
+              styled: restyledGroup.get(seg.index_num),
+              targetLanguage,
+            })
         if (final) {
           generatedUpdates.push({ id: seg.id, translation: final.text })
           translations.set(seg.id, final.text)
@@ -471,7 +580,10 @@ export async function dubTranslate(ctx) {
             } catch (e) {
               repaired = null
               repairError = e
-              if (isProviderWideFailure(e)) providerDown = true
+              if (isProviderWideFailure(e)) {
+                providerDown = true
+                providerDownError = e
+              }
             }
           } else {
             repairError = new Error('provider down')
@@ -507,6 +619,7 @@ export async function dubTranslate(ctx) {
       await persistTranslateReview(job, buildTranslateReviewDetails(pool, unresolved, {
         gtResults, styledAll, targetLanguage, qaIssues,
       }), runToken)
+      if (providerDown && providerDownError) throwProviderDown(providerDownError, unresolved)
       throw new Error(
         `TRANSLATE_NEEDS_REVIEW: LLM không trả về bản dịch restyle hợp lệ nào` +
         (unresolved.length ? ` (unresolved: ${unresolved.join(',')})` : '') +
@@ -516,7 +629,7 @@ export async function dubTranslate(ctx) {
     // QA pass (flag + block): deterministic luôn chạy, AI best-effort.
     // BLOCK_RENDER merge vào unresolved trước quarantine + assert.
     try {
-      const qa = await runQaAndMerge(pool, translations, unresolved, { llm: providerDown ? null : llm, job, project, targetLanguage })
+      const qa = await runQaAndMerge(pool, translations, unresolved, { llm: (providerDown || !aiQaEnabled) ? null : llm, job, project, targetLanguage })
       qaIssues = qa.qaIssues
       unresolved = qa.merged
     } catch (_) {}
@@ -528,6 +641,7 @@ export async function dubTranslate(ctx) {
       gtResults, styledAll, targetLanguage, qaIssues,
     }), runToken)
     await persistGeneratedTranslations()
+    if (providerDown && unresolved.length) throwProviderDown(providerDownError, unresolved)
     // Restyle-down hint: group có nội dung nhưng LLM không trả styled nào
     // (quá tải/outage) → mọi câu đang dùng bản gốc/repair; báo rõ để user
     // phân biệt với lỗi dữ liệu và biết Regenerate sau cũng có thể khỏi.
@@ -556,6 +670,9 @@ export async function dubTranslate(ctx) {
         ? (usedLlmDirect ? 'llm_direct + google_translate_fallback + llm_restyle' : 'google_translate_fallback + llm_restyle')
         : (usedLlmDirect ? 'llm_direct + llm_restyle' : 'llm_restyle'),
       styleFallback,
+      aiQaEnabled,
+      onePassStyled: styledDirect.size > 0,
+      styledDirectCount: styledDirect.size,
       unresolved,
     }
   } else {
@@ -593,6 +710,10 @@ export async function dubTranslate(ctx) {
         } catch (_e) {
           fixed = null
           repairThrew = true
+          if (isProviderWideFailure(_e)) {
+            providerDown = true
+            providerDownError = _e
+          }
         }
         if (fixed) gtText = fixed
         else {
@@ -618,12 +739,15 @@ export async function dubTranslate(ctx) {
     setProgress(90)
   }
 
-  if (!translations.size) throw new Error('Không có bản dịch hợp lệ nào')
+  if (!translations.size) {
+    if (providerDown && providerDownError) throwProviderDown(providerDownError, noStyleUnresolved)
+    throw new Error('Không có bản dịch hợp lệ nào')
+  }
 
   // QA pass (flag + block) cho nhánh no-style — cùng semantics nhánh style.
   let qaIssuesNoStyle = []
   try {
-    const qaLlm = providerDown ? null : (llm || await getProvider(project.user_id, 'llm').catch(() => null))
+    const qaLlm = (!aiQaEnabled || providerDown) ? null : (llm || await getProvider(project.user_id, 'llm').catch(() => null))
     const qa = await runQaAndMerge(pool, translations, noStyleUnresolved, {
       llm: qaLlm, job, project, targetLanguage,
     })
@@ -637,6 +761,7 @@ export async function dubTranslate(ctx) {
     gtResults, styledAll: null, targetLanguage, qaIssues: qaIssuesNoStyle,
   }), runToken)
   await persistGeneratedTranslations()
+  if (providerDown && noStyleUnresolved.length) throwProviderDown(providerDownError, noStyleUnresolved)
   assertTranslateComplete(pool, translations, noStyleUnresolved)
 
   await persistGeneratedTranslations()
@@ -654,6 +779,9 @@ export async function dubTranslate(ctx) {
       ? (usedLlmDirect ? 'llm_direct + google_translate_fallback' : (hasStyle ? 'google_translate_fallback' : 'google_translate_fallback'))
       : (usedLlmDirect ? 'llm_direct' : (hasStyle ? 'google_translate + llm_restyle' : 'google_translate')),
     styleFallback: false,
+    aiQaEnabled,
+    onePassStyled: false,
+    styledDirectCount: 0,
     unresolved: noStyleUnresolved,
   }
 }
@@ -758,13 +886,13 @@ export async function persistTranslateReview(job, details, runToken = null) {
 // Dịch trực tiếp source → target, có validate + repair bounded.
 // Không bịa translation, không copy source. Preserve index_num. Bounded: mỗi group
 // tối đa 2 attempts cho TRANSIENT, PERMANENT/CONFIGURATION → dừng ngay.
-export async function translateMissingWithLlm(llm, missingSegments, { system, targetLanguage, sourceLanguage = 'auto', glossary = [], job, projectId, userId, allSegments = [], signal } = {}) {
+export async function translateMissingWithLlm(llm, missingSegments, { system, targetLanguage, sourceLanguage = 'auto', glossary = [], job, projectId, userId, allSegments = [], signal, stylePrompt = null } = {}) {
   const out = new Map() // index_num → validated translation
-  if (!llm || !missingSegments?.length) return { translations: out, providerDown: false }
+  if (!llm || !missingSegments?.length) return { translations: out, providerDown: false, providerError: null, styledIndexes: [] }
   const list = [...missingSegments].sort((a, b) => (a.index_num || 0) - (b.index_num || 0))
   // Nhóm theo window + line/char caps (TransFlow batching) để giảm số LLM
   // calls mà không truncate giữa JSON. Giữ thứ tự/timing ở caller.
-  const groups = splitLlmBatches(list, 45)
+  const groups = splitLlmBatches(list, Number.POSITIVE_INFINITY)
 
   const buildPrompt = (group) => {
     const requiredIndexes = group.map((s) => s.index_num)
@@ -776,9 +904,14 @@ export async function translateMissingWithLlm(llm, missingSegments, { system, ta
     const previousLines = prevSegs.map((s) => normalizeSourceText(s.text))
     // Numbered per-batch 1-based ids (TransFlow) mapped back to index_num below.
     const lines = group.map((s, n) => [String(n + 1), normalizeSourceText(s.text)])
-    const { system: segSystem, prompt } = buildSegmentTranslatePrompt(
+    const { system: segSystemBase, prompt } = buildSegmentTranslatePrompt(
       sourceLanguage, targetLanguage, lines, glossary, previousLines
     )
+    // One-pass styled: chèn văn phong vào chính lượt dịch. Output vẫn phải qua
+    // cổng ngữ nghĩa cứng ở dưới mới vào `out` (styledIndexes).
+    const segSystem = stylePrompt
+      ? `${segSystemBase}\n\nSTYLE (bat buoc khi dich): ${String(stylePrompt).slice(0, 4000)}\nHay dung van phong tren cho moi dong, nhung giu nguyen nghia, so lieu, ten rieng, phu dinh va cau hoi. Khong them y moi, khong bo y.`
+      : segSystemBase
     const estTokens = group.reduce((n, s) => n + Math.max(8, Math.ceil(String(s.text || '').length * 2.5)), 0) + 256
     const maxOutputTokens = Math.min(65536, Math.max(1024, Math.ceil(estTokens * 1.5)))
     return { system: segSystem, prompt, requiredIndexes, maxOutputTokens }
@@ -831,6 +964,7 @@ export async function translateMissingWithLlm(llm, missingSegments, { system, ta
 
   const collectedAll = new Map()
   let providerDown = false
+  let providerError = null
   // Round 1: full batches, tối đa LLM_BATCH_CONCURRENCY calls cùng lúc.
   {
     const pending = [...groups]
@@ -845,7 +979,10 @@ export async function translateMissingWithLlm(llm, missingSegments, { system, ta
             // Quota/auth/model/config → stop LLM rounds, fall back to GT now.
             // INVALID_RESPONSE (một batch JSON hỏng) KHÔNG phải provider down:
             // round 2/3 và repair vẫn phải chạy cho các segment còn lại.
-            if (isProviderWideFailure(lastErr)) providerDown = true
+            if (isProviderWideFailure(lastErr)) {
+              providerDown = true
+              providerError = lastErr
+            }
           }
         }
       }
@@ -869,6 +1006,7 @@ export async function translateMissingWithLlm(llm, missingSegments, { system, ta
         for (const [idx, txt] of collected) if (!collectedAll.has(idx)) collectedAll.set(idx, txt)
         if (lastErr && isProviderWideFailure(lastErr)) {
           providerDown = true
+          providerError = lastErr
           break
         }
       }
@@ -884,6 +1022,7 @@ export async function translateMissingWithLlm(llm, missingSegments, { system, ta
         for (const [k, txt] of collected) if (!collectedAll.has(k)) collectedAll.set(k, txt)
         if (lastErr && isProviderWideFailure(lastErr)) {
           providerDown = true
+          providerError = lastErr
           break
         }
       }
@@ -908,7 +1047,10 @@ export async function translateMissingWithLlm(llm, missingSegments, { system, ta
         }, { job, projectId, userId })
       } catch (e) {
         fixed = null
-        if (isProviderWideFailure(e)) providerDown = true
+        if (isProviderWideFailure(e)) {
+          providerDown = true
+          providerError = e
+        }
       }
       if (fixed && !/[{}[\]]/.test(fixed) && !hasHardTranslationError(seg.text, fixed, targetLanguage).hard) {
         out.set(seg.index_num, fixed)
@@ -918,7 +1060,7 @@ export async function translateMissingWithLlm(llm, missingSegments, { system, ta
       }
     }
   }
-  return { translations: out, providerDown }
+  return { translations: out, providerDown, providerError, styledIndexes: stylePrompt ? [...out.keys()] : [] }
 }
  
 // ── Fault isolation cho style transformation ─────────────────────────
@@ -1629,25 +1771,6 @@ function buildRestyleSystemPrompt(preset, targetLanguage) {
   if (preset?.system_prompt) return `${base} Văn phong bắt buộc — ${preset.name}: ${preset.system_prompt}`
   return `${base} Văn phong trung tính tự nhiên.`
 }
-
-function groupByWindow(segments, windowSec) {
-  const groups = []
-  let current = []
-  let windowStart = 0
-  for (const s of segments) {
-    if (!current.length) windowStart = Number(s.start_sec) || 0
-    if ((Number(s.end_sec) - windowStart) > windowSec && current.length) {
-      groups.push(current)
-      current = [s]
-      windowStart = Number(s.start_sec) || 0
-    } else {
-      current.push(s)
-    }
-  }
-  if (current.length) groups.push(current)
-  return groups
-}
-
 
 function languageName(code) {
   const names = { vi: 'tiếng Việt', en: 'tiếng Anh' }

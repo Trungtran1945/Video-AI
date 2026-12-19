@@ -22,11 +22,17 @@ const providerLabels = {
   flux: 'FLUX', stable_diffusion: 'Stable Diffusion', google_image: 'Google Image', huggingface_inference: 'HF Inference',
   kling: 'Kling', hailuo: 'Hailuo', pixverse: 'PixVerse', runway: 'Runway', luma: 'Luma',
   google_cloud_tts: 'Google Cloud TTS', google_tts: 'Google TTS', azure_speech: 'Azure Speech',
-  voicestudio: 'VoiceStudio (Local)', edge_tts: 'Edge TTS (Miễn phí)',
+  voicestudio: 'VoiceStudio (Local)', vieneu: 'VieNeu-TTS (Local)', edge_tts: 'Edge TTS (Miễn phí)',
   whisper: 'Whisper (OpenAI/Groq)', openai_whisper: 'OpenAI Whisper', faster_whisper: 'Faster Whisper',
 };
 
-const KEYLESS_PROVIDERS = new Set(['voicestudio', 'edge_tts']);
+const KEYLESS_PROVIDERS = new Set(['voicestudio', 'vieneu', 'edge_tts']);
+
+// Sidecar TTS chạy local có health-check riêng (backend probe /health của sidecar).
+const LOCAL_TTS_HEALTH = {
+  voicestudio: { name: 'VoiceStudio', url: 'http://localhost:3900' },
+  vieneu: { name: 'VieNeu-TTS', url: 'http://localhost:8000' },
+};
 
 export default function ProviderSettings() {
   const [settings, setSettings] = useState(null);
@@ -36,21 +42,22 @@ export default function ProviderSettings() {
   const [checkingVoiceStudio, setCheckingVoiceStudio] = useState(false);
   const { toast } = useToast();
 
-  const checkVoiceStudioHealth = async (e) => {
+  const checkVoiceStudioHealth = async (providerId, e) => {
     e?.stopPropagation?.();
+    const local = LOCAL_TTS_HEALTH[providerId] || LOCAL_TTS_HEALTH.voicestudio;
     setCheckingVoiceStudio(true);
     try {
-      const h = await providersApi.health('voicestudio');
-      if (!h?.ok) throw new Error(h?.error || 'Dịch vụ VoiceStudio chưa phản hồi');
+      const h = await providersApi.health(providerId);
+      if (!h?.ok) throw new Error(h?.error || `Dịch vụ ${local.name} chưa phản hồi`);
       toast({
-        title: 'VoiceStudio sẵn sàng',
-        description: 'Kết nối thành công tới VoiceStudio local service tại http://localhost:3900.',
+        title: `${local.name} sẵn sàng`,
+        description: `Kết nối thành công tới ${local.name} local service tại ${local.url}.`,
       });
     } catch {
       toast({
         variant: 'destructive',
-        title: 'Không thể kết nối VoiceStudio',
-        description: 'VoiceStudio local service không phản hồi tại http://localhost:3900. Hãy kiểm tra dịch vụ VoiceStudio đang chạy và có thể truy cập được.',
+        title: `Không thể kết nối ${local.name}`,
+        description: `${local.name} local service không phản hồi tại ${local.url}. Hãy kiểm tra dịch vụ ${local.name} đang chạy và có thể truy cập được.`,
       });
     } finally {
       setCheckingVoiceStudio(false);
@@ -167,7 +174,7 @@ export default function ProviderSettings() {
                               )}
                               {isKeyless && (
                                 <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-blue-500/10 text-blue-700 dark:text-blue-400 font-medium">
-                                  {p === 'voicestudio' ? 'Local / Keyless' : 'Miễn phí'}
+                                  {p === 'voicestudio' || p === 'vieneu' ? 'Local / Keyless' : 'Miễn phí'}
                                 </span>
                               )}
                               {successRate !== null && (
@@ -180,18 +187,18 @@ export default function ProviderSettings() {
                         </div>
                       </div>
 
-                      {p === 'voicestudio' && (
+                      {LOCAL_TTS_HEALTH[p] && (
                         <div className="mt-2.5 pt-2 border-t border-border/40 flex flex-col gap-1.5 w-full">
                           <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                             <span className="text-[10px]">URL:</span>
-                            <span className="font-mono text-[10px] text-foreground font-medium truncate">http://localhost:3900</span>
+                            <span className="font-mono text-[10px] text-foreground font-medium truncate">{LOCAL_TTS_HEALTH[p].url}</span>
                           </div>
                           <button
                             type="button"
                             disabled={checkingVoiceStudio}
-                            onClick={checkVoiceStudioHealth}
+                            onClick={(e) => checkVoiceStudioHealth(p, e)}
                             className="inline-flex items-center justify-center gap-1.5 px-2 py-1 rounded bg-secondary hover:bg-secondary/80 text-secondary-foreground text-[10px] font-medium transition-colors"
-                            title="Kiểm tra kết nối dịch vụ VoiceStudio cục bộ"
+                            title={`Kiểm tra kết nối dịch vụ ${LOCAL_TTS_HEALTH[p].name} cục bộ`}
                           >
                             {checkingVoiceStudio ? (
                               <Loader2 className="w-2.5 h-2.5 animate-spin" />

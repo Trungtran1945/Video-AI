@@ -217,7 +217,7 @@ try {
   // Verify page loaded Composer Studio layout
   const mediaLibraryTitle = await page.textContent('body')
   assert(
-    mediaLibraryTitle.includes('AI Media Composer') || mediaLibraryTitle.includes('Thư viện Media') || mediaLibraryTitle.includes('Timeline'),
+    mediaLibraryTitle.includes('Edit Threads Video') || mediaLibraryTitle.includes('Thư viện Media') || mediaLibraryTitle.includes('Timeline'),
     'Project detail rendered in MEDIA_COMPOSER studio mode'
   )
 

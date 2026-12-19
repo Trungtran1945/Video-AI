@@ -18,7 +18,7 @@ const ForgotPassword = lazy(() => import('@/pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('@/pages/ResetPassword'));
 const Dashboard = lazy(() => import('@/pages/Dashboard'));
 const Projects = lazy(() => import('@/pages/Projects'));
-const CreateProject = lazy(() => import('@/pages/CreateProject'));
+const CreateDubProject = lazy(() => import('@/pages/CreateDubProject'));
 const ProjectDetail = lazy(() => import('@/pages/ProjectDetail'));
 const Queue = lazy(() => import('@/pages/Queue'));
 const Outputs = lazy(() => import('@/pages/Outputs'));
@@ -26,7 +26,6 @@ const Analytics = lazy(() => import('@/pages/Analytics'));
 const SettingsPage = lazy(() => import('@/pages/Settings'));
 const ProviderSettings = lazy(() => import('@/pages/ProviderSettings'));
 const ApiKeys = lazy(() => import('@/pages/ApiKeys'));
-const Logs = lazy(() => import('@/pages/Logs'));
 const Admin = lazy(() => import('@/pages/Admin'));
 const TimelineDemo = lazy(() => import('@/pages/TimelineDemo'));
 const ComposerLauncher = lazy(() => import('@/pages/ComposerLauncher'));
@@ -77,7 +76,8 @@ const AuthenticatedApp = () => {
             <Route path="/composer" element={<ComposerLauncher />} />
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/projects" element={<Projects />} />
-            <Route path="/projects/new" element={<CreateProject />} />
+            <Route path="/projects/new" element={<Navigate to="/projects/new/translate-dub" replace />} />
+            <Route path="/projects/new/translate-dub" element={<CreateDubProject />} />
             <Route path="/projects/:id" element={<ProjectDetail />} />
             <Route path="/queue" element={<Queue />} />
             <Route path="/outputs" element={<Outputs />} />
@@ -87,7 +87,6 @@ const AuthenticatedApp = () => {
             <Route path="/settings/api-keys" element={<ApiKeys />} />
             <Route path="/providers" element={<Navigate to="/settings/providers" replace />} />
             <Route path="/api-keys" element={<Navigate to="/settings/api-keys" replace />} />
-            <Route path="/logs" element={<Logs />} />
           </Route>
           <Route element={<ProtectedRoute unauthenticatedElement={<Navigate to="/login" replace />} requireRole="admin" />}>
             <Route path="/admin" element={<Admin />} />

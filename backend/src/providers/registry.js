@@ -11,6 +11,7 @@ import GoogleCloudTts from './tts/googleCloudTts.js'
 import GoogleTts from './tts/googleTts.js'
 import MockTts from './tts/mockTts.js'
 import VoiceStudio from './tts/voiceStudio.js'
+import VieNeuTts from './tts/vieneuTts.js'
 import GeminiVision from './vision/geminiVision.js'
 import MockVision from './vision/mockVision.js'
 import GoogleTranslate from './translate/googleTranslate.js'
@@ -39,6 +40,7 @@ export const PROVIDER_LABELS = {
   faster_whisper: 'Faster Whisper (local)',
   openai_whisper: 'OpenAI Whisper API',
   voicestudio: 'VoiceStudio (Local)',
+  vieneu: 'VieNeu-TTS (Local, tiếng Việt)',
   edge_tts: 'Edge TTS (miễn phí)',
   google_cloud_tts: 'Google Cloud TTS (4M ký tự/tháng miễn phí)',
   google_tts: 'Google TTS (miễn phí)',
@@ -58,12 +60,13 @@ const ENV_KEYS = {
   whisper: ['WHISPER_API_KEY', 'GROQ_API_KEY', 'OPENAI_API_KEY'],
   openai_whisper: ['WHISPER_API_KEY', 'GROQ_API_KEY', 'OPENAI_API_KEY'],
   voicestudio: ['VOICESTUDIO_API_KEY'],
+  vieneu: ['VIENEU_API_KEY'],
   google_cloud_tts: ['GOOGLE_CLOUD_TTS_API_KEY'],
   translate: ['GOOGLE_TRANSLATE_SCRIPT_URL'],
 }
 
 // Provider chạy không cần API key (VoiceStudio local, Edge-TTS của Microsoft, Google Translate via Apps Script, Mock providers).
-export const KEYLESS = new Set(['voicestudio', 'edge_tts', 'google_tts', 'google_translate', 'mock', 'slide'])
+export const KEYLESS = new Set(['voicestudio', 'vieneu', 'edge_tts', 'google_tts', 'google_translate', 'mock', 'slide'])
 
 // Demo mode (DEFAULT_PROVIDER_MODE=mock): người dùng clone repo chạy local
 // không cần API key. Provider thật vẫn đứng đầu khi có key/env, mock chỉ là
@@ -99,6 +102,7 @@ const REGISTRY = {
   },
   tts: {
     voicestudio: (key) => new VoiceStudio(key),
+    vieneu: (key) => new VieNeuTts(key),
     edge_tts: (key) => new EdgeTts(key),
     google_cloud_tts: (key) => new GoogleCloudTts(key),
     google_tts: (key) => new GoogleTts(key),

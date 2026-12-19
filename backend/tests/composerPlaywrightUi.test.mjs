@@ -193,8 +193,8 @@ try {
 
   // STEP 2: Verify Studio Elements & 7 Tracks
   console.log('\n--- Step 2: Verifying Studio Toolbar & Multi-track Timeline ---')
-  await page.waitForSelector('text=AI Media Composer', { timeout: 8000 })
-  console.log('PASS: Header badge "AI Media Composer" visible')
+  await page.waitForSelector('text=Edit Threads Video', { timeout: 8000 })
+  console.log('PASS: Header badge "Edit Threads Video" visible')
 
   const hasAutoArrange = await page.locator('button:has-text("Tự động sắp xếp")').isVisible()
   assert.ok(hasAutoArrange, 'Toolbar has "Tự động sắp xếp" button')

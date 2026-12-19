@@ -3,7 +3,19 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Mic, Play, Pause, Loader2, Plus, X, AlertCircle, Volume2, Clock } from 'lucide-react';
 import { projectsApi } from '@/api/projects';
 
+// VieNeu-TTS v3 Turbo: 25 giọng preset (10 giọng editors' picks trước), mặc định "Hải Đăng".
+const VIENEU_VOICE_NAMES = [
+  'Hải Đăng', 'Adam bựa', 'Trúc Ly', 'Thiện Minh', 'Mai Anh', 'Thùy Dung', 'Thiền Tâm Đức',
+  'Ngọc Huyền', 'Quang Sơn', 'Ngọc Trân',
+  'Minh Đức', 'Phạm Tuyên', 'Xuân Vĩnh', 'Thanh Bình', 'Ngọc Linh', 'Đoan Trang', 'Quỳnh Anh', 'Quốc Tuấn',
+  'Adam', 'Thái Sơn', 'Thục Đoan', 'Minh Triết', 'Mỹ Duyên', 'Đức Trí', 'Kim Thanh',
+];
+
 export const SAMPLE_VOICES = {
+  vieneu: VIENEU_VOICE_NAMES.map((name) => ({
+    id: name,
+    label: name === 'Hải Đăng' ? 'Hải Đăng (mặc định)' : name,
+  })),
   edge_tts: [
     { id: 'vi-VN-HoaiMyNeural', label: 'Hoài My (Nữ Việt Nam - Truyền cảm)' },
     { id: 'vi-VN-NamMinhNeural', label: 'Nam Minh (Nam Việt Nam - Trầm ấm)' },
@@ -202,6 +214,7 @@ export default function TtsModal({ isOpen, onClose, projectId, onAddVoiceover })
                   <option value="edge_tts">Edge-TTS (Miễn phí)</option>
                   <option value="google_cloud_tts">Google Cloud TTS (4M/tháng)</option>
                   <option value="voicestudio">VoiceStudio (Local)</option>
+                  <option value="vieneu">VieNeu-TTS (Local)</option>
                   <option value="google_tts">Google TTS</option>
                 </select>
               </div>

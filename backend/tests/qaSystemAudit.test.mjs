@@ -74,12 +74,10 @@ console.log('--- F3: YouTube 501 & Poll Handling ---')
 }
 
 // -------------------------------------------------------------
-// F5: Logs Filter (Logs.jsx)
+// F5: Log status normalization (Logs page removed; pure logic kept)
 // -------------------------------------------------------------
-console.log('\n--- F5: Logs Filter ---')
+console.log('\n--- F5: Log status normalization ---')
 {
-  const logsSrc = read('frontend/src/pages/Logs.jsx')
-
   // Normalization logic
   const normalizeLogStatus = (s) => (s === 'ok' ? 'success' : (s || '').toLowerCase())
   const isErrorStatus = (s) => ['error', 'failed'].includes(normalizeLogStatus(s))
@@ -91,11 +89,6 @@ console.log('\n--- F5: Logs Filter ---')
   assert(!isErrorStatus('ok'), "F5.5 'ok' normalized and NOT classified as error")
   assert(!isErrorStatus('running'), "F5.6 'running' NOT classified as error")
   assert(!isErrorStatus(''), "F5.7 Empty string NOT classified as error")
-
-  assert(
-    logsSrc.includes("['error', 'failed'].includes(normalizeLogStatus(s))"),
-    'F5.8 Frontend Logs filter aggregates error and failed'
-  )
 }
 
 // -------------------------------------------------------------
@@ -153,23 +146,23 @@ console.log('\n--- F2: VideoTimeline View-Only ---')
 }
 
 // -------------------------------------------------------------
-// F6: FreeTierWarning Dub Real Duration (CreateProject.jsx)
+// F6: FreeTierWarning Dub Real Duration (CreateDubProject.jsx)
 // -------------------------------------------------------------
 console.log('\n--- F6: FreeTierWarning Dub Real Duration ---')
 {
-  const createProjSrc = read('frontend/src/pages/CreateProject.jsx')
+  const createProjSrc = read('frontend/src/pages/CreateDubProject.jsx')
 
   assert(
     createProjSrc.includes('videoDurationSec'),
-    'F6.1 CreateProject tracks videoDurationSec state'
+    'F6.1 CreateDubProject tracks videoDurationSec state'
   )
   assert(
     createProjSrc.includes('onloadedmetadata'),
     'F6.2 Probes video metadata duration on file selection'
   )
   assert(
-    createProjSrc.includes('estimatedDuration={isDub ? videoDurationSec : form.targetDurationSec}'),
-    'F6.3 Passes probed videoDurationSec for dub mode to FreeTierWarning'
+    createProjSrc.includes('mode="TRANSLATE_DUB"') && createProjSrc.includes('estimatedDuration={videoDurationSec}'),
+    'F6.3 Passes probed videoDurationSec to FreeTierWarning'
   )
 
   // Logic evaluation

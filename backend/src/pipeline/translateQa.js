@@ -8,7 +8,9 @@ import { extractJsonBlock } from './context.js'
 
 export const QA_CHECKS = ['accuracy', 'fluency', 'terminology', 'length', 'timing']
 const BLOCK_ALLOW = new Set(['BLOCK_APPROVAL', 'BLOCK_PUBLISH', 'BLOCK_RENDER'])
-// AI QA chạy song song có giới hạn: mỗi chunk 10 cặp là độc lập, không chờ nhau.
+// AI QA chạy song song có giới hạn: mỗi chunk là độc lập, không chờ nhau.
+// 20 cặp/chunk: đủ nhỏ để JSON không bị truncate, đủ lớn để nửa số call so với 10.
+export const QA_CHUNK_SIZE = 20
 export const QA_CONCURRENCY = (() => {
   const v = Number(process.env.TRANSLATE_QA_CONCURRENCY)
   return Number.isFinite(v) && v > 0 ? Math.min(8, Math.floor(v)) : 3
@@ -100,7 +102,7 @@ function normalizeBlocking(actions) {
 export async function runAiQa(llm, pairs, { job, projectId, userId } = {}) {
   if (!llm || !pairs?.length) return null
   const chunks = []
-  for (let i = 0; i < pairs.length; i += 10) chunks.push(pairs.slice(i, i + 10))
+  for (let i = 0; i < pairs.length; i += QA_CHUNK_SIZE) chunks.push(pairs.slice(i, i + QA_CHUNK_SIZE))
   const outcomes = await mapWithConcurrency(chunks, QA_CONCURRENCY, async (chunk) => {
     let res = null
     try {

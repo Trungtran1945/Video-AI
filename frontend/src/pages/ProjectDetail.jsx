@@ -15,6 +15,8 @@ import { friendlyJobError } from '@/lib/providerErrorMessage';
 import { resolveStorageUrl, appendCacheBuster, getMediaDownloadUrl, downloadMedia, isMediaVideo } from '@/lib/apiBase';
 import { useJobEvents } from '@/hooks/useJobEvents';
 import ProjectHeader from '@/components/project/ProjectHeader';
+import VoicePreviewButton from '@/components/VoicePreviewButton';
+import { SAMPLE_VOICES as VOICE_SAMPLES } from '@/components/create-project/VoiceStep';
 import PipelineStatus from '@/components/project/PipelineStatus';
 import ErrorState from '@/components/ErrorState';
 import { MediaLibrary, ComposerPreview, ClipInspector, FrameSettingsModal, OcrTranslateModal, ImageSettingsDialog } from '@/components/composer';
@@ -1997,7 +1999,7 @@ export default function ProjectDetail() {
             <div className="flex items-center gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary/10 text-primary font-semibold border border-primary/20">
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>AI Media Composer</span>
+                <span>Edit Threads Video</span>
               </span>
               <button
                 type="button"
@@ -2533,14 +2535,24 @@ export default function ProjectDetail() {
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <div>
-                          <label className="text-xs font-semibold text-foreground mb-1.5 block">Tên giọng / Voice ID (tuỳ chọn)</label>
-                          <input
-                            value={dubConfig.voiceName}
-                            disabled={isDubbingLocked}
-                            onChange={(e) => setDubConfig((c) => ({ ...c, voiceName: e.target.value }))}
-                            placeholder="VD: vi-VN-HoaiMyNeural, Rachel, Adam..."
-                            className="w-full px-3 py-1.5 rounded-md bg-background border border-input text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
-                          />
+                          <label className="text-xs font-semibold text-foreground mb-1.5 block">Giọng đọc (chọn & nghe thử trước khi chạy lại)</label>
+                          <div className="flex items-center gap-2">
+                            <select
+                              value={dubConfig.voiceName || ''}
+                              disabled={isDubbingLocked}
+                              onChange={(e) => setDubConfig((c) => ({ ...c, voiceName: e.target.value }))}
+                              className="flex-1 px-3 py-1.5 rounded-md bg-background border border-input text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
+                            >
+                              <option value="">Mặc định của nhà cung cấp</option>
+                              {(VOICE_SAMPLES[dubConfig.voiceProvider] || []).map((v) => (
+                                <option key={v.id} value={v.id}>{v.label}</option>
+                              ))}
+                              {dubConfig.voiceName && !(VOICE_SAMPLES[dubConfig.voiceProvider] || []).some((v) => v.id === dubConfig.voiceName) && (
+                                <option value={dubConfig.voiceName}>{dubConfig.voiceName} (hiện tại)</option>
+                              )}
+                            </select>
+                            <VoicePreviewButton provider={dubConfig.voiceProvider} voiceId={dubConfig.voiceName} />
+                          </div>
                         </div>
                         <div>
                           <label className="text-xs font-semibold text-foreground mb-1.5 block">Chế độ âm thanh</label>

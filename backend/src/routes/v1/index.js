@@ -9,7 +9,6 @@ import analyticsRouter from './analytics.js'
 import providersRouter from './providers.js'
 import settingsRouter from './settings.js'
 import apiKeysRouter from './apiKeys.js'
-import logsRouter from './logs.js'
 import adminRouter from './admin.js'
 import dubDataRouter from './dubData.js'
 import eventsRouter from './events.js'
@@ -46,7 +45,6 @@ router.use('/analytics', analyticsRouter)
 router.use('/providers', providersRouter)
 router.use('/settings', settingsRouter)
 router.use('/api-keys', apiKeysRouter)
-router.use('/logs', logsRouter)
 router.use('/admin', adminRouter)
 router.use('/health', healthRouter)
 

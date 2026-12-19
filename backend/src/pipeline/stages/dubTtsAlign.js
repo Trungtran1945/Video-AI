@@ -139,14 +139,20 @@ export async function dubTtsAlign(ctx) {
   const llm = llmCandidates[0] || null
   const segDir = ensureDir(path.join(projectDir(project.id), 'audio_segments'))
 
-  // VoiceStudio đang tải model/service → chờ bounded thay vì đánh fail
-  // ngay; hết trần thì để failover xử lý (edge_tts/mock).
+  // VoiceStudio/VieNeu (local sidecar) đang tải model/service → chờ bounded
+  // thay vì đánh fail ngay; hết trần thì để failover xử lý (edge_tts/mock).
   const preferred = ttsCandidates[0]
-  if (preferred?.id === 'voicestudio' && typeof preferred.provider?.waitForReady === 'function') {
+  if (['voicestudio', 'vieneu'].includes(preferred?.id) && typeof preferred.provider?.waitForReady === 'function') {
     setProgress(2)
     const ready = await preferred.provider.waitForReady(undefined, signal)
     if (signal?.aborted) throw new Error('Cancelled')
-    if (!ready) console.warn('[dubTtsAlign] VoiceStudio chưa ready — tiếp tục với failover')
+    if (!ready && requestedProvider) {
+      // Project đã chọn cứng provider này → fail-fast thay vì âm thầm đổi giọng
+      // khác ở failover. Provider từ mặc định hệ thống mới được failover.
+      const base = preferred.provider.baseUrl ? ` tại ${preferred.provider.baseUrl}` : ''
+      throw new Error(`TTS_PROVIDER_NOT_READY: ${preferred.id} chưa sẵn sàng${base} — hãy khởi động sidecar rồi chạy lại (VD: services/start-vieneu.ps1 cho VieNeu-TTS cổng 8000, hoặc docker compose dịch vụ VoiceStudio cổng 3900)`)
+    }
+    if (!ready) console.warn(`[dubTtsAlign] ${preferred.id} chưa ready — tiếp tục với failover`)
   }
   setProgress(3)
 
@@ -585,7 +591,7 @@ async function synthWithFailover(candidates, text, segDir, _segKey, job, project
 
   // Ensure failover allows at least 1 attempt for keyless/free providers (edge_tts, google_tts, mock)
   // rather than cutting the chain with maxAttempts=4
-  const keylessIdx = candidates.findIndex((c) => ['edge_tts', 'google_tts', 'mock', 'voicestudio'].includes(c.id) || KEYLESS.has(c.id))
+  const keylessIdx = candidates.findIndex((c) => ['edge_tts', 'google_tts', 'mock', 'voicestudio', 'vieneu'].includes(c.id) || KEYLESS.has(c.id))
   const maxAttempts = keylessIdx >= 0
     ? Math.max(candidates.length, keylessIdx + 1)
     : Math.max(4, candidates.length)

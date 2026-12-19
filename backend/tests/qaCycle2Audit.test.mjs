@@ -29,13 +29,13 @@ function assert(condition, name, details = '') {
 console.log('=== QA Verification: Cycle 2 Audit (R1, R2, R3) ===\n')
 
 // -------------------------------------------------------------
-// R1: Resumable Upload Resiliency (resumableUpload.js & CreateProject.jsx)
+// R1: Resumable Upload Resiliency (resumableUpload.js & CreateDubProject.jsx)
 // -------------------------------------------------------------
 console.log('--- R1: Resumable Upload Resiliency ---')
 {
   const resumableSrc = read('frontend/src/api/resumableUpload.js')
   const uploadStatusFile = path.resolve(__dirname, '../../frontend/src/components/create-project/UploadStatus.jsx')
-  const createProjSrc = read('frontend/src/pages/CreateProject.jsx') + (fs.existsSync(uploadStatusFile) ? '\n' + fs.readFileSync(uploadStatusFile, 'utf8') : '')
+  const createProjSrc = read('frontend/src/pages/CreateDubProject.jsx') + (fs.existsSync(uploadStatusFile) ? '\n' + fs.readFileSync(uploadStatusFile, 'utf8') : '')
 
   // 1.1 Options & default budget
   assert(
@@ -64,27 +64,27 @@ console.log('--- R1: Resumable Upload Resiliency ---')
     'R1.4 Marks 404/410 status as fatalUpload'
   )
 
-  // 1.5 CreateProject.jsx session storage and cancel/retry controls
+  // 1.5 CreateDubProject.jsx session storage and cancel/retry controls
   assert(
     createProjSrc.includes('sessionStorage') && createProjSrc.includes('upload-session:'),
-    'R1.5 CreateProject stores upload session fingerprint in sessionStorage'
+    'R1.5 CreateDubProject stores upload session fingerprint in sessionStorage'
   )
   assert(
     createProjSrc.includes('handleCancelUpload') && createProjSrc.includes('uploadController?.abort?.()'),
-    'R1.6 CreateProject supports user-initiated upload cancellation'
+    'R1.6 CreateDubProject supports user-initiated upload cancellation'
   )
   assert(
     createProjSrc.includes('handleRetryUpload') && createProjSrc.includes('initialUploadId'),
-    'R1.7 CreateProject supports retry resuming from same session'
+    'R1.7 CreateDubProject supports retry resuming from same session'
   )
   assert(
     createProjSrc.includes('Thử lại (tiếp tục từ chỗ đã dừng)') &&
     createProjSrc.includes('Hủy tải lên'),
-    'R1.8 CreateProject renders explicit cancel and retry buttons'
+    'R1.8 CreateDubProject renders explicit cancel and retry buttons'
   )
   assert(
     createProjSrc.includes('Phiên tải đã hết hạn — bấm Thử lại để tải mới từ đầu'),
-    'R1.9 CreateProject informs user when session has expired'
+    'R1.9 CreateDubProject informs user when session has expired'
   )
 }
 

@@ -1,14 +1,14 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { projectsApi } from '@/api/projects';
-import { adminApi, logsApi, systemApi, queueApi } from '@/api/extra';
+import { adminApi, systemApi, queueApi } from '@/api/extra';
 import Layout from '@/components/Layout';
 import PageHeader from '@/components/PageHeader';
 import StatCard from '@/components/StatCard';
 import Loading from '@/components/Loading';
 import { motion } from 'framer-motion';
 import {
-  Users, Server, Activity, Database, ShieldCheck, RefreshCw,
+  Users, Server, Database, ShieldCheck, RefreshCw,
   Loader2, RotateCcw, HardDrive, Cpu, Trash2, Clock, ListOrdered,
 } from 'lucide-react';
 import { formatDate, isCompletedStatus } from '@/lib/constants';
@@ -19,7 +19,6 @@ export default function Admin() {
   const [refreshing, setRefreshing] = useState(false);
   const [users, setUsers] = useState([]);
   const [projects, setProjects] = useState([]);
-  const [logs, setLogs] = useState([]);
   const [health, setHealth] = useState(null);
   const [cleanupTasks, setCleanupTasks] = useState([]);
   const [taskFilter, setTaskFilter] = useState('all');
@@ -32,10 +31,9 @@ export default function Admin() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [u, p, l, h, ct, qm, qj] = await Promise.all([
+      const [u, p, h, ct, qm, qj] = await Promise.all([
         adminApi.users().catch(() => []),
         projectsApi.list().catch(() => []),
-        logsApi.list(20).catch(() => []),
         systemApi.health().catch(() => null),
         adminApi.cleanupTasks({ limit: 30 }).catch(() => []),
         adminApi.queueMetrics().catch(() => null),
@@ -43,7 +41,6 @@ export default function Admin() {
       ]);
       setUsers(u || []);
       setProjects(p || []);
-      setLogs(l || []);
       setHealth(h);
       setCleanupTasks(ct || []);
       setQueueMetrics(qm);
@@ -141,7 +138,6 @@ export default function Admin() {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard icon={Users} label="Người dùng" value={users.length} color="blue" delay={0} />
           <StatCard icon={Server} label="Tổng dự án" value={projects.length} color="purple" delay={0.05} />
-          <StatCard icon={Activity} label="Nhật ký gần đây" value={logs.length} color="orange" delay={0.1} />
           <StatCard
             icon={Database}
             label="Hoàn thành"

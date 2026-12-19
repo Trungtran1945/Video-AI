@@ -8,6 +8,7 @@ import {
   burnSubtitlesStyled,
   buildDubTrack,
   muxStream,
+  verifyDubbedOutput,
   makeThumbnail,
   probe,
 } from '../../media/mediaService.js'
@@ -138,6 +139,7 @@ export async function dubRender(ctx) {
   const ext = params.outputFormat === 'mkv' ? '.mkv' : '.mp4'
   const finalFile = path.join(dir, `final${ext}`)
   let fallbackToOriginal = 0
+  let dubGate = null
 
   if (enableDubbing && audioMode !== 'ORIGINAL_ONLY') {
     // Explicit segmentId → audioId → file mapping (NEVER array index).
@@ -221,6 +223,14 @@ export async function dubRender(ctx) {
     setProgress(75)
     await muxStream(workingFile, dubTrackWav, finalFile, { format: ext === '.mkv' ? 'mkv' : 'mp4', signal })
     try { fs.unlinkSync(dubTrackWav) } catch (_) {}
+    // Post-render gate: giọng lồng phải thật sự có trong file đầu ra. RMS không
+    // phân biệt được với giọng gốc đã duck nên gate đo tương quan sóng với bản
+    // gốc (output thiếu giọng corr ≈ 1). Trượt gate → BLOCK_RENDER thay vì
+    // "completed" với video chỉ có giọng gốc.
+    dubGate = await verifyDubbedOutput({ finalFile, originalMedia: src, entries: entriesWithTts, signal })
+    if (dubGate.sampledWindows >= 3 && !dubGate.pass) {
+      throw new Error(`BLOCK_RENDER: DUB_AUDIO_MISSING_IN_OUTPUT — giọng lồng AI không có trong video đầu ra (tương quan với bản gốc ${dubGate.medianCorrelation} trên ${dubGate.sampledWindows} cửa sổ thoại, ngưỡng pass < 0.9)`)
+    }
   } else {
     // Dubbing tắt: giữ nguyên audio gốc (docs/07 §2.15)
     await ffmpeg([
@@ -287,6 +297,7 @@ export async function dubRender(ctx) {
     dubbedAudio: enableDubbing,
     // Thông tin về segment dùng giọng gốc
     fallbackToOriginal,
+    ...(dubGate ? { dubGate } : {}),
     ...(ctx.provenanceRelaxed ? {
       provenanceRelaxed: true,
       provenanceRelaxedReason: ctx.provenanceRelaxedReason || 'NO_FROZEN_SNAPSHOT: fell back to current transcript revision',

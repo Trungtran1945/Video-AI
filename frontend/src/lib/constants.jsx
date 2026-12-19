@@ -96,8 +96,8 @@ export const YOUTUBE_UNVERIFIED_MAX_DURATION_SEC = 15 * 60;
     AI_VIDEO: 'Tạo Video từ kịch bản',
     script_to_video: 'Tạo Video từ kịch bản',
     ai_video: 'Tạo Video từ kịch bản',
-    MEDIA_COMPOSER: 'AI Media Composer',
-    media_composer: 'AI Media Composer',
+    MEDIA_COMPOSER: 'Edit Threads Video',
+    media_composer: 'Edit Threads Video',
     // bản lowercase do backend MVP lưu
     summary: 'Review phim',
     translate_dub: 'Dịch & Lồng tiếng',
@@ -159,6 +159,7 @@ export const YOUTUBE_UNVERIFIED_MAX_DURATION_SEC = 15 * 60;
   
   export const VOICE_PROVIDER_LABELS = {
     voicestudio: 'VoiceStudio (Local)',
+    vieneu: 'VieNeu-TTS (Local, tiếng Việt)',
     edge_tts: 'Edge TTS (Miễn phí)',
     google_cloud_tts: 'Google Cloud TTS (4M/tháng)',
     google_tts: 'Google TTS',
@@ -168,7 +169,7 @@ export const YOUTUBE_UNVERIFIED_MAX_DURATION_SEC = 15 * 60;
   export const LLM_PROVIDERS = ['gemini', 'openai', 'anthropic', 'huggingface'];
   export const IMAGE_PROVIDERS = ['flux', 'stable_diffusion', 'google_image', 'huggingface_inference'];
   export const VIDEO_PROVIDERS = ['kling', 'hailuo', 'pixverse', 'runway', 'luma'];
-  export const VOICE_PROVIDERS = ['voicestudio', 'edge_tts', 'google_cloud_tts', 'google_tts', 'azure_speech'];
+  export const VOICE_PROVIDERS = ['voicestudio', 'vieneu', 'edge_tts', 'google_cloud_tts', 'google_tts', 'azure_speech'];
   export const SUBTITLE_PROVIDERS = ['whisper', 'openai_whisper', 'faster_whisper'];
   
   // Canonical project statuses: pending/queued/running/completed/failed/cancelled.

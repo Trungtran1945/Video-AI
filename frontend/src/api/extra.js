@@ -5,10 +5,6 @@ export const queueApi = {
   list: () => api.get('/queue').then((r) => r.data),
 }
 
-export const logsApi = {
-  list: (limit) => api.get('/logs', { params: { limit } }).then((r) => r.data),
-}
-
 export const analyticsApi = {
   get: () => api.get('/analytics').then((r) => r.data),
 }
@@ -19,6 +15,8 @@ export const providersApi = {
   // Backend trả { providers: {name: snapshot} } — QuotaBanner chuẩn hoá cả 2 dạng.
   quotaSummary: () => api.get('/providers/quota-summary').then((r) => r.data),
   health: (provider) => api.get(`/providers/${provider}/health`).then((r) => r.data),
+  // Nghe thử giọng (không cần project đã lưu) — VieNeu CPU lần đầu có thể lâu.
+  previewTts: (body) => api.post('/providers/tts/preview', body, { timeout: 180000 }).then((r) => r.data),
 }
 
 export const settingsApi = {

@@ -57,6 +57,7 @@ pnpm-debug.log*
 
 # ===== External / Reference repositories =====
 transflow/
+services/vieneu-tts/
 
 # ===== Media & binary assets =====
 *.mp4

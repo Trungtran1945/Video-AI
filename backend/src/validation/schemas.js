@@ -139,6 +139,7 @@ export const KNOWN_PROVIDERS = [
   'openai_whisper',
   'faster_whisper',
   'voicestudio',
+  'vieneu',
   'edge_tts',
   'google_cloud_tts',
   'google_tts',

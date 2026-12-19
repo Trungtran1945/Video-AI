@@ -94,5 +94,39 @@ assert(isProviderWideFailure(Object.assign(new Error('Gemini HTTP 503'), { statu
 assert(isProviderWideFailure(Object.assign(new Error('quota exceeded for free tier'), { status: 429 })) === true, 'RC3 quota exhaustion is provider-wide')
 assert(isProviderWideFailure(Object.assign(new Error('invalid api key'), { status: 401 })) === true, 'RC3 auth failure is provider-wide')
 
+// ── RC3b: aggregate NO_PROVIDER_AVAILABLE từ withProviderFailover ──
+// Đây đúng là dạng lỗi đã làm dub.translate chạy tới timeout 900s: quota Gemini
+// cạn nhưng aggregate bị phân loại INVALID_RESPONSE nên stage tưởng còn cứu được.
+const aggregateError = (aggregate, attempted) => Object.assign(
+  new Error(`NO_PROVIDER_AVAILABLE: tất cả provider cho llm đều thất bại (vd gemini: ${attempted[0]?.code || 'UNKNOWN'})`),
+  { code: 'NO_PROVIDER_AVAILABLE', errorCode: attempted[0]?.code || null, aggregate, details: { attempted } }
+)
+assert(
+  isProviderWideFailure(aggregateError('ALL_QUOTA', [{ provider: 'gemini', code: 'PROVIDER_QUOTA_EXCEEDED', retryable: false }])) === true,
+  'RC3b aggregate ALL_QUOTA is provider-wide'
+)
+assert(
+  isProviderWideFailure(aggregateError('ALL_AUTH', [{ provider: 'gemini', code: 'PROVIDER_AUTH_FAILED', retryable: false }])) === true,
+  'RC3b aggregate ALL_AUTH is provider-wide'
+)
+assert(
+  isProviderWideFailure(aggregateError('ALL_TRANSIENT', [{ provider: 'gemini', code: 'PROVIDER_TIMEOUT', retryable: true }])) === false,
+  'RC3b aggregate ALL_TRANSIENT stays retryable'
+)
+assert(
+  isProviderWideFailure(aggregateError('MIXED', [
+    { provider: 'gemini', code: 'PROVIDER_QUOTA_EXCEEDED', retryable: false },
+    { provider: 'edge', code: 'PROVIDER_TIMEOUT', retryable: true },
+  ])) === true,
+  'RC3b mixed aggregate containing quota is provider-wide'
+)
+assert(
+  isProviderWideFailure(Object.assign(new Error('No provider'), {
+    code: 'NO_PROVIDER_AVAILABLE',
+    details: { attempted: [{ provider: 'gemini', code: 'PROVIDER_QUOTA_EXCEEDED', retryable: false }] },
+  })) === true,
+  'RC3b aggregate inferred from details.attempted when aggregate field is absent'
+)
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURES`)
 process.exit(failures === 0 ? 0 : 1)

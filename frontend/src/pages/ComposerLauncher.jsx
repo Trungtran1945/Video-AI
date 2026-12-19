@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Loader2, Clapperboard, Link2, ArrowLeft } from 'lucide-react';
+import { Loader2, Clapperboard, Link2 } from 'lucide-react';
 import { projectsApi } from '@/api/projects';
+import Layout from '@/components/Layout';
 
 const VOICES = [
   { id: 'vi-VN-NamMinhNeural', label: 'Giọng nam' },
@@ -54,7 +55,8 @@ export default function ComposerLauncher() {
   };
 
   return (
-    <div className="fixed inset-0 flex items-center justify-center bg-background p-4">
+    <Layout>
+    <div className="p-6 lg:p-8 flex items-center justify-center min-h-[calc(100vh-3.5rem)]">
       <form
         onSubmit={onSubmit}
         className="w-full max-w-lg rounded-3xl border border-border bg-card p-8 shadow-xl"
@@ -63,7 +65,7 @@ export default function ComposerLauncher() {
           <div className="w-14 h-14 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary mb-4">
             <Clapperboard className="w-7 h-7" />
           </div>
-          <h1 className="text-lg font-bold text-foreground">AI Media Composer — Video Threads tự động</h1>
+          <h1 className="text-lg font-bold text-foreground">Edit Threads Video</h1>
           <p className="text-sm text-muted-foreground mt-2">
             Dán link một bài viết Threads, hệ thống sẽ tự lấy bài và bình luận nổi bật,
             đọc bằng giọng AI và xuất video dọc 9:16 trên nền parkour.
@@ -104,24 +106,16 @@ export default function ComposerLauncher() {
           <p role="alert" className="text-sm text-destructive mt-4">{error}</p>
         )}
 
-        <div className="flex items-center gap-3 mt-6">
-          <button
-            type="button"
-            onClick={() => navigate('/projects')}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-border bg-background hover:bg-muted text-foreground text-sm font-semibold transition"
-          >
-            <ArrowLeft className="w-4 h-4" /> Về danh sách
-          </button>
-          <button
-            type="submit"
-            disabled={submitting}
-            className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-primary hover:bg-primary/90 disabled:opacity-60 text-white text-sm font-semibold transition"
-          >
-            {submitting ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : null}
-            {submitting ? 'Đang tạo…' : 'Tạo video tự động'}
-          </button>
-        </div>
+        <button
+          type="submit"
+          disabled={submitting}
+          className="w-full mt-6 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-primary hover:bg-primary/90 disabled:opacity-60 text-white text-sm font-semibold transition"
+        >
+          {submitting ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : null}
+          {submitting ? 'Đang tạo…' : 'Tạo video tự động'}
+        </button>
       </form>
     </div>
+    </Layout>
   );
 }

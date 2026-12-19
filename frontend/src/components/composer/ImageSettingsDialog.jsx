@@ -236,6 +236,7 @@ export default function ImageSettingsDialog({
                   <option value="edge_tts">Edge TTS</option>
                   <option value="google_cloud_tts">Google Cloud TTS</option>
                   <option value="voicestudio">VoiceStudio</option>
+                  <option value="vieneu">VieNeu-TTS</option>
                   <option value="google_tts">Google TTS</option>
                 </select>
                 <select value={voiceId} onChange={(e) => setVoiceId(e.target.value)} className={select}>

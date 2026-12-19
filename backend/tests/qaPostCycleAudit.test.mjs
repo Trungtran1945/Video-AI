@@ -76,20 +76,6 @@ console.log('\n--- B2: TimelineClip Track Lock Interlocking ---')
 }
 
 // -------------------------------------------------------------
-// B3: CreateProject SUMMARY canNext Guard
-// -------------------------------------------------------------
-console.log('\n--- B3: CreateProject canNext Guard ---')
-{
-  const createProjSrc = read('frontend/src/pages/CreateProject.jsx')
-
-  // canNext for SUMMARY step 0 requires sourceVideoKey
-  assert(
-    createProjSrc.includes('if (step === 0) return !!form.sourceVideoKey;'),
-    'B3.1 SUMMARY step 0 strictly gates on form.sourceVideoKey'
-  )
-}
-
-// -------------------------------------------------------------
 // B4: Subtitle style dialog exposes every requested control in one place
 console.log('\n--- B4: Subtitle Style Dialog Controls ---')
 {
@@ -139,19 +125,6 @@ console.log('\n--- D6: Analytics Display Fallback ---')
   assert(
     analyticsSrc.includes("minutesTranslated == null ? '—' : `${minutesTranslated}p`"),
     'D6.1 Analytics handles null minutesTranslated with em-dash fallback'
-  )
-}
-
-// -------------------------------------------------------------
-// U1: Logs Filter Pills Responsive Wrap
-// -------------------------------------------------------------
-console.log('\n--- U1: Logs Responsive Filter Pills ---')
-{
-  const logsSrc = read('frontend/src/pages/Logs.jsx')
-
-  assert(
-    logsSrc.includes('flex gap-2 flex-wrap') || (logsSrc.includes('flex') && logsSrc.includes('flex-wrap')),
-    'U1.1 Logs filter pill container has flex-wrap to prevent mobile overflow'
   )
 }
 

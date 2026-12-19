@@ -570,8 +570,11 @@ export async function buildDubTrack({ originalMedia, entries = [], totalSec, out
       // Dynamic sidechain ducking (TransFlow): Speech ducks background music by -12dB (attack 50ms, release 250ms),
       // but background audio breathes back to full volume during pauses between sentences.
       filters.push(`[0:a]aresample=48000,volume=1.0[bg_raw]`)
-      filters.push(`[bg_raw]${tail}sidechaincompress=threshold=0.04:ratio=8:attack=50:release=250[bg_ducked]`)
-      filters.push(`${tail}[bg_ducked]amix=inputs=2:duration=first:normalize=0,apad,atrim=0:${round3(totalSec)},loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[aout]`)
+      // [dub] phải asplit trước: dùng lại một nhãn ở 2 cổng sẽ bị FFmpeg kéo hết
+      // tín hiệu vào sidechaincompress (nơi bỏ đi) khiến amix mất giọng.
+      filters.push(`${tail}asplit=2[dub_main][dub_sc]`)
+      filters.push(`[bg_raw][dub_sc]sidechaincompress=threshold=0.04:ratio=8:attack=50:release=250[bg_ducked]`)
+      filters.push(`[dub_main][bg_ducked]amix=inputs=2:duration=first:normalize=0,apad,atrim=0:${round3(totalSec)},loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[aout]`)
       mapLabel = '[aout]'
     } else {
       filters.push(`[0:a]aresample=48000,volume=${backgroundVolume}[bg]`)
@@ -616,6 +619,102 @@ export async function muxStream(inVideo, inAudio, out, { format = 'mp4', signal 
   args.push(out)
   await ffmpeg(args, { signal })
   return out
+}
+
+/**
+ * Post-render gate: giọng lồng có THẬT trong file đầu ra không?
+ * RMS một mình không phân biệt được "giọng AI đã vào" với "chỉ còn giọng gốc
+ * đã duck" (hai bản RMS gần như nhau) — tương quan sóng với bản gốc mới là
+ * tín hiệu phân biệt: thiếu giọng corr ≈ 1 ở mọi cửa sổ thoại, có giọng corr
+ * tụt rõ rệt. Lấy mẫu tối đa `maxWindows` cửa sổ từ `entries`
+ * ([{startAtSec,endAtSec}]); cửa sổ bản gốc lặng (nhạc/khoảng nghỉ) bị bỏ qua,
+ * cửa sổ đầu ra lặng trong khi gốc có tiếng tính corr = 1 (thiếu giọng).
+ * Trả { sampledWindows, medianCorrelation, pass } — pass khi trung vị < 0.9.
+ * sampledWindows < 1 nghĩa là không có gì để kiểm chứng, pass=true.
+ */
+export async function verifyDubbedOutput({ finalFile, originalMedia, entries = [], maxWindows = 24, signal = null } = {}) {
+  const readPcm16Mono = (file) => {
+    const buf = fs.readFileSync(file)
+    let dataOff = -1, dataSize = 0
+    for (let off = 12; off + 8 <= buf.length;) {
+      const id = buf.toString('ascii', off, off + 4)
+      const size = buf.readUInt32LE(off + 4)
+      if (id === 'data') { dataOff = off + 8; dataSize = Math.min(size, buf.length - dataOff); break }
+      off += 8 + size + (size % 2)
+    }
+    if (dataOff < 0) throw new Error(`BLOCK_RENDER: gate không đọc được audio đã giải mã (${path.basename(file)})`)
+    const n = Math.floor(dataSize / 2)
+    const samples = new Int16Array(n)
+    for (let i = 0; i < n; i++) samples[i] = buf.readInt16LE(dataOff + i * 2)
+    return samples
+  }
+  const decode16k = async (input, out) => {
+    await ffmpeg(['-y', '-i', input, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', out], { signal })
+    return readPcm16Mono(out)
+  }
+  const rmsOf = (seg) => {
+    if (!seg.length) return 0
+    let sum = 0
+    for (let i = 0; i < seg.length; i++) sum += seg[i] * seg[i]
+    return Math.sqrt(sum / seg.length) / 32768
+  }
+  const pearson = (a, b) => {
+    const n = Math.min(a.length, b.length)
+    if (!n) return 1
+    let ma = 0, mb = 0
+    for (let i = 0; i < n; i++) { ma += a[i]; mb += b[i] }
+    ma /= n; mb /= n
+    let num = 0, da = 0, db = 0
+    for (let i = 0; i < n; i++) { const x = a[i] - ma, y = b[i] - mb; num += x * y; da += x * x; db += y * y }
+    const den = Math.sqrt(da * db)
+    return den ? num / den : 1
+  }
+
+  const wins = (entries || [])
+    .map((e) => ({ start: Number(e.startAtSec ?? e.offsetSec), end: Number(e.endAtSec) }))
+    .filter((w) => Number.isFinite(w.start) && Number.isFinite(w.end) && w.end > w.start)
+    .sort((a, b) => a.start - b.start)
+  if (!wins.length || !finalFile || !originalMedia) {
+    return { sampledWindows: 0, medianCorrelation: null, pass: true }
+  }
+  const picked = []
+  const step = wins.length / Math.max(1, maxWindows)
+  for (let i = 0; i < maxWindows; i++) {
+    const w = wins[Math.floor(i * step)]
+    if (w && w !== picked[picked.length - 1]) picked.push(w)
+  }
+
+  const SR = 16000
+  const tmpDir = path.dirname(path.resolve(finalFile))
+  const stamp = `${process.pid}_${Date.now()}`
+  const finalWav = path.join(tmpDir, `.gate_final_${stamp}.wav`)
+  const srcWav = path.join(tmpDir, `.gate_src_${stamp}.wav`)
+  try {
+    const fin = await decode16k(finalFile, finalWav)
+    const srcS = await decode16k(originalMedia, srcWav)
+    const corrs = []
+    for (const w of picked) {
+      const i0 = Math.max(0, Math.floor(w.start * SR))
+      const i1 = Math.min(fin.length, srcS.length, Math.ceil(w.end * SR))
+      if (i1 - i0 < SR * 0.2) continue
+      const segF = fin.subarray(i0, i1)
+      const segS = srcS.subarray(i0, i1)
+      if (rmsOf(segS) < 0.02) continue // gốc lặng (nhạc/khoảng nghỉ): không kết luận được
+      if (rmsOf(segF) < 0.005) { corrs.push(1); continue } // đầu ra lặng dù gốc có tiếng: thiếu giọng
+      corrs.push(pearson(segF, segS))
+    }
+    if (!corrs.length) return { sampledWindows: 0, medianCorrelation: null, pass: true }
+    corrs.sort((a, b) => a - b)
+    const median = corrs[Math.floor(corrs.length / 2)]
+    return {
+      sampledWindows: corrs.length,
+      medianCorrelation: Math.round(median * 10000) / 10000,
+      pass: median < 0.9,
+    }
+  } finally {
+    try { fs.unlinkSync(finalWav) } catch (_) {}
+    try { fs.unlinkSync(srcWav) } catch (_) {}
+  }
 }
 
 // ── Hardware encoder (NVENC ưu tiên, fallback libx264 — docs/07 §2.15/§4) ──
@@ -730,5 +829,6 @@ export default {
   trimAudioSilence,
   buildDubTrack,
   muxStream,
+  verifyDubbedOutput,
   encodeVideo,
 }

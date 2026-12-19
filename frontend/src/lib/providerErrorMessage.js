@@ -127,6 +127,17 @@ export function friendlyJobError(raw) {
     return 'VoiceStudio gặp lỗi khi xử lý âm thanh. Vui lòng kiểm tra console hoặc dịch vụ VoiceStudio tại http://localhost:3900.'
   }
 
+  // 6c. VieNeu-TTS local sidecar connection & errors
+  if (
+    /VIENEU/i.test(msg) &&
+    (/ECONNREFUSED|connect|timeout|not running|chưa chạy|không phản hồi|8000|localhost:8000/i.test(msg))
+  ) {
+    return 'VieNeu-TTS local service không phản hồi tại http://localhost:8000. Hãy khởi động sidecar VieNeu (services/vieneu-tts) rồi thử lại.'
+  }
+  if (/vieneu.*(error|fail|lỗi)/i.test(msg)) {
+    return 'VieNeu-TTS gặp lỗi khi xử lý âm thanh. Vui lòng kiểm tra console hoặc dịch vụ VieNeu-TTS tại http://localhost:8000.'
+  }
+
   // 6b. TTS backpressure & admission queue limits (429 / 503 SERVER_BUSY / QUEUE_FULL)
   if (
     /SERVER_BUSY|QUEUE_FULL|admission queue full|concurrency limit reached|Server is stopping/i.test(msg) ||

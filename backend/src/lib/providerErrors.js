@@ -167,7 +167,7 @@ export function classifyProviderError(err) {
 }
 
 function isQuotaMessage(lower) {
-  return /quota exceeded|quota exhausted|allocation.?quota|insufficient.?quota|prepaid exhausted|balance insufficient|free tier|billing quota|daily limit|quota depleted|generate_content_free_tier|free_tier_requests|resource_exhausted.*quota|quota.*exhausted/i.test(lower)
+  return /quota[_ -]?exceeded|quota[_ -]?exhausted|allocation.?quota|insufficient.?quota|prepaid exhausted|balance insufficient|free tier|billing quota|daily limit|quota depleted|generate_content_free_tier|free_tier_requests|resource_exhausted.*quota|quota.*exhausted/i.test(lower)
 }
 
 function kindForCode(code) {

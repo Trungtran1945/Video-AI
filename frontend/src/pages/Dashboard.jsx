@@ -1,13 +1,13 @@
 import { useState, useEffect } from 'react';
 import { projectsApi } from '@/api/projects';
-import { queueApi, logsApi, providersApi } from '@/api/extra';
+import { queueApi, providersApi } from '@/api/extra';
 import Layout from '@/components/Layout';
 import PageHeader from '@/components/PageHeader';
 import StatCard from '@/components/StatCard';
 import Loading from '@/components/Loading';
 import ErrorState from '@/components/ErrorState';
 import { Link } from 'react-router-dom';
-import { Video, Layers, ListOrdered, HardDrive, Cpu, Clock, ArrowRight, Plus, CheckCircle2, Film, Clapperboard, Pencil, Check, X, Loader2 } from 'lucide-react';
+import { Video, Layers, ListOrdered, HardDrive, Cpu, ArrowRight, Plus, Film, Clapperboard, Pencil, Check, X, Loader2 } from 'lucide-react';
 import { STAGE_LABELS, formatDate, isCompletedStatus } from '@/lib/constants';
 import { useToast } from '@/components/ui/use-toast';
 import { useProjectRename } from '@/hooks/useProjectRename';
@@ -17,7 +17,6 @@ export default function Dashboard() {
   const [loadError, setLoadError] = useState(null);
   const [projects, setProjects] = useState(null);
   const [jobs, setJobs] = useState([]);
-  const [logs, setLogs] = useState([]);
   const [providers, setProviders] = useState(null);
   const { toast } = useToast();
   const {
@@ -41,16 +40,14 @@ export default function Dashboard() {
     let cancelled = false;
     (async () => {
       try {
-        const [p, j, l, pv] = await Promise.all([
+        const [p, j, pv] = await Promise.all([
           projectsApi.list(),
           queueApi.list().catch(() => []),
-          logsApi.list(5).catch(() => []),
           providersApi.list().catch(() => null),
         ]);
         if (cancelled) return;
         setProjects(p || []);
         setJobs(j || []);
-        setLogs(l || []);
         setProviders(pv);
       } catch (e) {
         if (!cancelled) setLoadError(e);
@@ -90,10 +87,10 @@ export default function Dashboard() {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-border bg-secondary hover:bg-secondary/80 text-foreground text-xs sm:text-sm font-normal transition-colors"
               >
                 <Clapperboard className="w-4 h-4 text-primary" />
-                <span>Media Composer</span>
+                <span>Edit Threads Video</span>
               </Link>
               <Link
-                to="/projects/new"
+                to="/projects/new/translate-dub"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-xs sm:text-sm font-medium transition-colors"
               >
                 <Plus className="w-4 h-4" />
@@ -261,7 +258,7 @@ export default function Dashboard() {
                 {projects.length === 0 && (
                   <div className="text-center py-8 text-xs sm:text-sm text-muted-foreground border border-dashed border-border rounded-lg">
                     Chưa có dự án nào.{' '}
-                    <Link to="/projects/new" className="text-primary font-semibold hover:underline">
+                    <Link to="/projects/new/translate-dub" className="text-primary font-semibold hover:underline">
                       Tạo ngay →
                     </Link>
                   </div>
@@ -305,40 +302,7 @@ export default function Dashboard() {
               </div>
             </div>
 
-            {/* Recent logs */}
-            <div className="rounded-xl bg-card border border-border p-5">
-              <div className="flex items-center justify-between mb-3.5">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-muted text-muted-foreground flex items-center justify-center">
-                    <Clock className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h3 className="text-xs sm:text-sm font-semibold text-foreground">Hoạt động gần đây</h3>
-                    <p className="text-[11px] text-muted-foreground">Nhật ký các lệnh gọi API</p>
-                  </div>
-                </div>
-                <Link to="/logs" className="text-xs font-semibold text-primary hover:underline shrink-0 whitespace-nowrap">
-                  Xem tất cả
-                </Link>
-              </div>
 
-              <div className="space-y-2">
-                {(logs || []).slice(0, 5).map(log => (
-                  <div key={log.id} className="flex items-center gap-2.5 text-xs py-1.5 border-b border-border/40 last:border-0">
-                    {log.status === 'success' ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    ) : (
-                      <span className="w-3.5 h-3.5 rounded-full bg-destructive/15 text-destructive flex items-center justify-center text-[10px] font-bold shrink-0">!</span>
-                    )}
-                    <span className="text-foreground font-medium truncate">{log.provider}</span>
-                    <span className="text-muted-foreground ml-auto text-[11px] font-mono">{formatDate(log.created_date)}</span>
-                  </div>
-                ))}
-                {logs.length === 0 && (
-                  <div className="text-xs text-muted-foreground text-center py-6">Chưa có hoạt động</div>
-                )}
-              </div>
-            </div>
           </div>
         </div>
       </div>

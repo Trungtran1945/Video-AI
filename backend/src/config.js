@@ -257,6 +257,16 @@ export const config = {
     apiKey: process.env.VOICESTUDIO_API_KEY || '',
     timeoutMs: Number(process.env.VOICESTUDIO_TIMEOUT_MS || 60000),
   },
+  // VieNeu-TTS sidecar (OpenAI-compatible speech API on port 8000, services/vieneu-tts)
+  vieneu: {
+    url: process.env.VIENEU_URL || '',
+    host: process.env.VIENEU_HOST || '127.0.0.1',
+    port: Number(process.env.VIENEU_PORT || 8000),
+    model: process.env.VIENEU_MODEL || 'vieneu-v3-turbo',
+    voice: process.env.VIENEU_VOICE || 'Hải Đăng',
+    apiKey: process.env.VIENEU_API_KEY || '',
+    timeoutMs: Number(process.env.VIENEU_TIMEOUT_MS || 180000),
+  },
   // Google Cloud TTS (REST v1) — free tier 4M ký tự/tháng cho giọng Standard/WaveNet.
   // Key lưu per-user tại api_keys (provider: google_cloud_tts) hoặc env fallback.
   googleCloudTts: {
